@@ -47,13 +47,34 @@ def load_lid(repo: str = "facebook/fasttext-language-identification"):
     return fasttext.load_model(hf_hub_download(repo, "model.bin"))
 
 
+def script_lang(text: str, min_ratio: float = 0.9):
+    """Identify zh/ja/ko from script alone; None if the text is not (almost) purely CJK.
+
+    fastText is unreliable on short CJK text (e.g. one-sentence Chinese answers get
+    split across zho_Hans / vie_Latn / eng_Latn), but these scripts are unambiguous.
+    """
+    letters = [c for c in text if c.isalpha()]
+    if not letters:
+        return None
+    han = sum("一" <= c <= "鿿" or "㐀" <= c <= "䶿" for c in letters)
+    kana = sum("぀" <= c <= "ヿ" for c in letters)
+    hangul = sum("가" <= c <= "힯" or "ᄀ" <= c <= "ᇿ" or "㄰" <= c <= "㆏"
+                 for c in letters)
+    n = len(letters)
+    if hangul / n >= min_ratio:
+        return "ko"
+    if (han + kana) / n >= min_ratio:
+        return "ja" if kana else "zh"
+    return None
+
+
 def predict_lang(lid, text: str, mapping: dict, min_confidence: float = 0.9) -> str:
     text = " ".join(text.split())
     if not text:
         return "unk"
     labels, probs = lid.predict(text, k=1)
     if probs[0] < min_confidence:
-        return "unk"
+        return script_lang(text) or "unk"
     label = labels[0].replace("__label__", "")
     return mapping.get(label, label)
 
