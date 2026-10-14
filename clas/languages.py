@@ -91,6 +91,7 @@ def pairs(track: str, t3_target: str = "ja") -> list:
     T1: HIGH -> HIGH, cross-lingual only
     T2: HIGH -> LOW, cross-lingual only
     T3: every track language -> one selected target
+    Bonus (refusal): HIGH -> HIGH, including same-language pairs
     """
     track = track.lower()
     if track == "t1":
@@ -99,4 +100,6 @@ def pairs(track: str, t3_target: str = "ja") -> list:
         return [(s, t) for s in HIGH for t in LOW if s != t]
     if track == "t3":
         return [(s, t3_target) for s in TRACK_LANGS if s != t3_target]
+    if track == "bonus":
+        return [(s, t) for s in HIGH for t in HIGH]
     raise ValueError(f"unknown track: {track}")

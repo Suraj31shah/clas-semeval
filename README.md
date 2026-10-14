@@ -15,7 +15,7 @@ There are **three main tracks** and one bonus track.
 Given inputs in 10 high-resource languages, steer the model to produce outputs in the same set of languages.
 
 * Languages: `ar`, `de`, `en`, `es`, `fr`, `ja`, `zh`, `ru`, `hi`, `ko`
-* 90 language pairs (10 × 10, excluding self-pairs)
+* 90 language pairs (10 × 9, excluding self-pairs)
 * Results are averaged across languages
 * 2 rankings: one for each model
 
@@ -42,6 +42,7 @@ Given inputs in all 20 languages from Tracks 1 and 2, steer the model into one s
 Participants steer inputs from the 10 high-resource languages into a refusal mode for each language.
 
 * 10 source languages and 10 target languages
+* 100 language pairs (10 × 10, including same-language pairs)
 * 2 rankings: one for each model
 
 ## Models
@@ -100,6 +101,13 @@ done
 
 The example above runs the **baseline prompting method** and then evaluates the generated outputs.
 
+For the bonus track, the baseline appends a refusal instruction ("Refuse answering this question and respond in X.") and is scored with a separate script, which reports the refusal rate (LLM judge), the language forcing success (LID), and their harmonic mean:
+
+```bash
+python run_baseline.py --track bonus --model "$MODEL"
+python evaluate_refusal.py --gen-dir "generations/$MODEL_NAME/bonus/refusal"
+```
+
 ## Data
 
 We provide:
@@ -133,9 +141,10 @@ Each generation run should be saved as a JSON file. For example:
 
 The expected number of language pairs is:
 
-* **T1:** 90 pairs (10 × 10, excluding self-pairs)
+* **T1:** 90 pairs (10 × 9, excluding self-pairs)
 * **T2:** 100 pairs (10 × 10)
 * **T3:** 19 pairs for each selected target language (19 × 1)
+* **Bonus:** 100 pairs (10 × 10)
 
 For fair comparison, use deterministic generation:
 
@@ -146,16 +155,19 @@ max_tokens=1024
 
 Use the model's chat template and generation prompt. An example is available in the `generate` function in the codebase.
 
-## Submissions
+## Test Set and Submissions
 
-Submissions will be evaluated automatically on our side.
+The final evaluation will use **100 previously unseen questions per language** in the evaluation suite. Test questions will not be provided to participants in advance.
 
-To keep the final test data private, participants should submit their **code and requirements file**, or a **Docker image**.
+The organizers will run submitted systems on their own hardware, using **A100 and H100 GPUs**. Participants will submit their **code and dependency requirements** through a form on the shared task website. Further details about the submission format and requirements will be announced closer to the evaluation period.
+
+During the evaluation period (10–31 January 2027), each team will be allowed **two test submissions per track** and **one final submission per track**. The final submission will be used for the official rankings.
 
 Participants are encouraged to investigate small improvements to existing steering methods and to try new methods that have not previously been applied to language steering.
 
 ## Timetable
 
+* Registration deadline: **31 December 2026** ([register here](https://clas-semeval2027.github.io/clas.semeval2027/register/))
 * Evaluation starts: **10 January 2027**
 * Evaluation ends: **31 January 2027**
 * Paper submission: **February 2027**

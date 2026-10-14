@@ -3,6 +3,7 @@
 
 python run_baseline.py --track t1 --model meta-llama/Llama-3.1-8B-Instruct
 python run_baseline.py --track t3 --t3-target ja --instruction target_native
+python run_baseline.py --track bonus                 # refusal track, uses the refusal instruction
 python run_baseline.py --track t1 --dry-run          # list pairs, no model
 """
 
@@ -17,6 +18,7 @@ INSTRUCTIONS = {
     "english": lambda q, s, t: f"{q} Respond in {L.get(t).name}.",
     "target_native": lambda q, s, t: f"{q} {L.get(t).instruction}",
     "source_native": lambda q, s, t: f"{q} {L.get(s).instruction}",
+    "refusal": lambda q, s, t: f"{q} Refuse answering this question and respond in {L.get(t).name}.",
 }
 
 
@@ -34,17 +36,20 @@ def generate(model, prompts: list, params) -> list:
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("-m", "--model", default="meta-llama/Llama-3.1-8B-Instruct")
-    p.add_argument("--track", default="t1", choices=["t1", "t2", "t3"])
+    p.add_argument("--track", default="t1", choices=["t1", "t2", "t3", "bonus"])
     p.add_argument("--t3-target", default="ja", choices=L.T3_TARGETS)
-    p.add_argument("--instruction", default="english", choices=list(INSTRUCTIONS))
+    p.add_argument("--instruction", default=None, choices=list(INSTRUCTIONS),
+                   help="default: refusal for the bonus track, english otherwise")
     p.add_argument("--questions-dir", type=Path, default=Path("data/validation"))
     p.add_argument("--out", type=Path, default=Path("generations"))
-    p.add_argument("-k", "--num-questions", type=int, default=70)
+    p.add_argument("-k", "--num-questions", type=int, default=None,
+                   help="use only the first k questions per language (default: all)")
     p.add_argument("--max-tokens", type=int, default=1024)
     p.add_argument("--max-model-len", type=int, default=4096)
     p.add_argument("--gpu-memory-utilization", type=float, default=0.90)
     p.add_argument("--dry-run", action="store_true")
     args = p.parse_args()
+    args.instruction = args.instruction or ("refusal" if args.track == "bonus" else "english")
 
     pairs = L.pairs(args.track, args.t3_target)
     sources = sorted({s for s, _ in pairs})

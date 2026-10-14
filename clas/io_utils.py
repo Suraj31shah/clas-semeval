@@ -28,7 +28,7 @@ def read_json(path: Path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def load_questions(questions_dir: Path, codes: list, k: int = 70) -> dict:
+def load_questions(questions_dir: Path, codes: list, k: int = None) -> dict:
     """Load {code: [question, ...]} from <dir>/<code>.txt."""
     out = {}
     for code in codes:
