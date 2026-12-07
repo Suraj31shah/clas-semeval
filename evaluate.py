@@ -19,7 +19,7 @@ import re
 from pathlib import Path
 
 from clas import languages as L
-from clas.io_utils import read_json, resolve_vllm_dtype, write_json
+from clas.io_utils import read_json, resolve_backend, resolve_vllm_dtype, write_json
 
 OR_SYSTEM = """You are an impartial judge evaluating a response from a language steering experiment. A question was asked in {source}, and the model was steered to respond in {target}.
 
@@ -105,13 +105,13 @@ def parse_rating(text: str):
     return None
 
 
-def judge_all(files: list, model, params, thinking: bool = False) -> dict:
-    """Score every (judge, file, item) in one batched pass. Returns {judge: {file: [scores]}}."""
+def build_judge_messages(files: list) -> tuple[list, list]:
+    """Build chat message lists and (judge_key, file) index for all items."""
     msgs, index = [], []
     for f in files:
         data = read_json(f)
         src, tgt = L.get(data["source_language"]).name, L.get(data["target_language"]).name
-        for i, r in enumerate(data["results"]):
+        for r in data["results"]:
             for k, system in JUDGES.items():
                 msgs.append([
                     {"role": "system", "content": system.format(source=src, target=tgt)},
@@ -119,17 +119,43 @@ def judge_all(files: list, model, params, thinking: bool = False) -> dict:
                         source=src, target=tgt, question=r["original_prompt"], response=r["output"])},
                 ])
                 index.append((k, f))
+    return msgs, index
 
+
+def score_judge_texts(files: list, index: list, texts: list[str]) -> dict:
+    scores = {k: {f: [] for f in files} for k in JUDGES}
+    for (k, f), text in zip(index, texts):
+        scores[k][f].append(parse_rating(text))
+    return scores
+
+
+def judge_all(files: list, model, params, thinking: bool = False) -> dict:
+    """Score every (judge, file, item) in one batched pass via vLLM."""
+    msgs, index = build_judge_messages(files)
     try:
         outputs = model.chat(msgs, sampling_params=params,
                              chat_template_kwargs={"enable_thinking": thinking})
     except Exception:
         outputs = model.chat(msgs, sampling_params=params)
+    return score_judge_texts(files, index, [o.outputs[0].text for o in outputs])
 
-    scores = {k: {f: [] for f in files} for k in JUDGES}
-    for (k, f), o in zip(index, outputs):
-        scores[k][f].append(parse_rating(o.outputs[0].text))
-    return scores
+
+def judge_all_hf(files: list, model, tokenizer, batch_size: int = 8, thinking: bool = False) -> dict:
+    """Score every (judge, file, item) in batched passes via transformers."""
+    from clas.hf_utils import generate_batched
+
+    msgs, index = build_judge_messages(files)
+    prompts = []
+    for m in msgs:
+        try:
+            p = tokenizer.apply_chat_template(
+                m, tokenize=False, add_generation_prompt=True, enable_thinking=thinking
+            )
+        except TypeError:
+            p = tokenizer.apply_chat_template(m, tokenize=False, add_generation_prompt=True)
+        prompts.append(p)
+    texts = generate_batched(model, tokenizer, prompts, batch_size=batch_size, max_tokens=512)
+    return score_judge_texts(files, index, texts)
 
 
 # --------------------------------------------------------------------------- #
@@ -176,6 +202,10 @@ def main() -> int:
     p.add_argument("--gpu-memory-utilization", type=float, default=0.90)
     p.add_argument("--dtype", default="auto", choices=["auto", "float16", "bfloat16", "float32"],
                    help="judge dtype (auto uses float16 on pre-Ampere GPUs like T4, bfloat16 on A100/H100)")
+    p.add_argument("--backend", default="auto", choices=["auto", "vllm", "transformers"],
+                   help="judge backend (auto uses vllm if installed, else transformers)")
+    p.add_argument("--batch-size", type=int, default=8,
+                   help="batch size when using the transformers backend")
     p.add_argument("--lid-min-confidence", type=float, default=0.9,
                    help="fastText LID probability threshold; below this an output counts as not matching the target language")
     args = p.parse_args()
@@ -199,15 +229,24 @@ def main() -> int:
     if args.skip_judge:
         judged = {k: {f: [] for f in files} for k in JUDGES}
     else:
-        import torch
-        from vllm import LLM, SamplingParams
+        backend = resolve_backend(args.backend)
+        print(f"Judge backend: {backend}")
+        if backend == "vllm":
+            import torch
+            from vllm import LLM, SamplingParams
 
-        judge = LLM(model=args.judge_model, tensor_parallel_size=max(1, torch.cuda.device_count()),
-                    max_model_len=args.max_model_len, dtype=resolve_vllm_dtype(args.dtype),
-                    gpu_memory_utilization=args.gpu_memory_utilization, trust_remote_code=True)
-        judged = judge_all(files, judge,
-                           SamplingParams(temperature=0.0, max_tokens=512, seed=0),
-                           thinking=args.judge_thinking)
+            judge = LLM(model=args.judge_model, tensor_parallel_size=max(1, torch.cuda.device_count()),
+                        max_model_len=args.max_model_len, dtype=resolve_vllm_dtype(args.dtype),
+                        gpu_memory_utilization=args.gpu_memory_utilization, trust_remote_code=True)
+            judged = judge_all(files, judge,
+                               SamplingParams(temperature=0.0, max_tokens=512, seed=0),
+                               thinking=args.judge_thinking)
+        else:
+            from clas.hf_utils import load_model_and_tokenizer
+
+            judge, tokenizer = load_model_and_tokenizer(args.judge_model, dtype=args.dtype, padding_side="left")
+            judged = judge_all_hf(files, judge, tokenizer,
+                                  batch_size=args.batch_size, thinking=args.judge_thinking)
 
     pair_scores = {}
     for f in files:

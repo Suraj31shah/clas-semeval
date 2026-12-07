@@ -15,7 +15,7 @@ from pathlib import Path
 import torch
 
 from clas import languages as L
-from clas.hf_utils import format_chat_prompts, get_decoder_layers, load_model_and_tokenizer
+from clas.hf_utils import format_chat_prompts, generate_batched, get_decoder_layers, load_model_and_tokenizer
 from clas.io_utils import load_questions, write_json
 
 
@@ -149,29 +149,6 @@ def attach_steering_hooks(
     finally:
         for h in handles:
             h.remove()
-
-
-def generate_batched(model, tokenizer, prompts: list[str], batch_size: int, max_tokens: int) -> list[str]:
-    """Deterministic batched generation using left-padded inputs."""
-    input_device = model.get_input_embeddings().weight.device
-    outputs = []
-    with torch.inference_mode():
-        for start in range(0, len(prompts), batch_size):
-            batch = prompts[start : start + batch_size]
-            enc = tokenizer(batch, return_tensors="pt", padding=True).to(input_device)
-            prompt_len = enc["input_ids"].size(1)
-            gen = model.generate(
-                **enc,
-                max_new_tokens=max_tokens,
-                do_sample=False,
-                temperature=None,
-                top_p=None,
-                pad_token_id=tokenizer.pad_token_id,
-                use_cache=True,
-            )
-            for seq in gen[:, prompt_len:]:
-                outputs.append(tokenizer.decode(seq, skip_special_tokens=True).strip())
-    return outputs
 
 
 def main() -> int:

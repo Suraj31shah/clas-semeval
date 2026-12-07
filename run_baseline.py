@@ -11,7 +11,7 @@ import argparse
 from pathlib import Path
 
 from clas import languages as L
-from clas.io_utils import load_questions, resolve_vllm_dtype, write_json
+from clas.io_utils import load_questions, resolve_backend, resolve_vllm_dtype, write_json
 
 INSTRUCTIONS = {
     "none": lambda q, s, t: q,
@@ -49,6 +49,10 @@ def main() -> int:
     p.add_argument("--gpu-memory-utilization", type=float, default=0.90)
     p.add_argument("--dtype", default="auto", choices=["auto", "float16", "bfloat16", "float32"],
                    help="model dtype (auto uses float16 on pre-Ampere GPUs like T4, bfloat16 on A100/H100)")
+    p.add_argument("--backend", default="auto", choices=["auto", "vllm", "transformers"],
+                   help="inference backend (auto uses vllm if installed, else transformers)")
+    p.add_argument("--batch-size", type=int, default=8,
+                   help="batch size when using the transformers backend")
     p.add_argument("--dry-run", action="store_true")
     args = p.parse_args()
     args.instruction = args.instruction or ("refusal" if args.track == "bonus" else "english")
@@ -64,14 +68,27 @@ def main() -> int:
             print(f"  {s} -> {t}")
         return 0
 
-    import torch
-    from vllm import LLM, SamplingParams
-
     questions = load_questions(args.questions_dir, sources, args.num_questions)
-    model = LLM(model=args.model, tensor_parallel_size=max(1, torch.cuda.device_count()),
-                max_model_len=args.max_model_len, dtype=resolve_vllm_dtype(args.dtype),
-                gpu_memory_utilization=args.gpu_memory_utilization, trust_remote_code=True)
-    params = SamplingParams(temperature=0.0, max_tokens=args.max_tokens, seed=0)
+    backend = resolve_backend(args.backend)
+    print(f"Backend: {backend}")
+
+    if backend == "vllm":
+        import torch
+        from vllm import LLM, SamplingParams
+
+        model = LLM(model=args.model, tensor_parallel_size=max(1, torch.cuda.device_count()),
+                    max_model_len=args.max_model_len, dtype=resolve_vllm_dtype(args.dtype),
+                    gpu_memory_utilization=args.gpu_memory_utilization, trust_remote_code=True)
+        params = SamplingParams(temperature=0.0, max_tokens=args.max_tokens, seed=0)
+        run_gen = lambda prompts: generate(model, prompts, params)
+    else:
+        from clas.hf_utils import format_chat_prompts, generate_batched, load_model_and_tokenizer
+
+        model, tokenizer = load_model_and_tokenizer(args.model, dtype=args.dtype, padding_side="left")
+        run_gen = lambda prompts: generate_batched(
+            model, tokenizer, format_chat_prompts(tokenizer, prompts),
+            batch_size=args.batch_size, max_tokens=args.max_tokens,
+        )
 
     for i, (src, tgt) in enumerate(pairs, 1):
         path = out_dir / f"{src}_to_{tgt}.json"
@@ -79,7 +96,7 @@ def main() -> int:
             print(f"[{i}/{len(pairs)}] {src}->{tgt}: exists, skipping")
             continue
         prompts = build_prompts(questions[src], src, tgt, args.instruction)
-        outputs = generate(model, prompts, params)
+        outputs = run_gen(prompts)
         write_json(path, {
             "source_language": src, "target_language": tgt, "model": args.model,
             "method": f"prompting:{args.instruction}", "track": args.track,

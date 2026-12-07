@@ -49,3 +49,13 @@ def resolve_vllm_dtype(dtype: str) -> str:
         return "bfloat16"
     return "float16"
 
+
+def resolve_backend(backend: str) -> str:
+    """Return 'vllm' when installed and requested/auto, otherwise fall back to 'transformers'."""
+    if backend != "auto":
+        return backend
+    import importlib.util
+
+    return "vllm" if importlib.util.find_spec("vllm") is not None else "transformers"
+
+
