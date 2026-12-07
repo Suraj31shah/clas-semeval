@@ -216,3 +216,17 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# CLaS-SemEval-2027 data, extracted vectors, and model outputs
+data/
+vectors/
+generations/
+*.pt
+*.pth
+*.safetensors
+*.bin
+
+# OS metadata
+.DS_Store
+Thumbs.db
+

@@ -1,0 +1,278 @@
+#!/usr/bin/env python3
+"""Run inference-time activation steering using PyTorch forward hooks.
+
+Usage
+-----
+python run_steering.py --model meta-llama/Llama-3.1-8B-Instruct ^
+    --vectors vectors/Llama-3.1-8B-Instruct_t1_diffmean.pt ^
+    --track t1 --alpha 1.5 --layers half-last --normalize
+"""
+
+import argparse
+from contextlib import contextmanager
+from pathlib import Path
+
+import torch
+
+from clas import languages as L
+from clas.hf_utils import format_chat_prompts, get_decoder_layers, load_model_and_tokenizer
+from clas.io_utils import load_questions, write_json
+
+
+def parse_layers(spec: str, num_layers: int) -> tuple[list[int], str]:
+    """Parse layer selection ('half-last', 'all', '16-31', '16:32', '18,20,22')."""
+    spec = spec.strip()
+    if spec == "half-last":
+        indices = list(range(num_layers // 2, num_layers))
+    elif spec == "all":
+        indices = list(range(num_layers))
+    elif ":" in spec:
+        start_s, end_s = spec.split(":", 1)
+        start = int(start_s) if start_s else 0
+        end = int(end_s) if end_s else num_layers
+        indices = list(range(start, end))
+    elif "-" in spec:
+        start_s, end_s = spec.split("-", 1)
+        indices = list(range(int(start_s), int(end_s) + 1))
+    else:
+        indices = [int(x.strip()) for x in spec.split(",") if x.strip()]
+
+    if not indices or any(i < 0 or i >= num_layers for i in indices):
+        raise ValueError(f"Invalid layer spec '{spec}' for model with {num_layers} layers.")
+    label = f"{indices[0]}-{indices[-1]}" if indices == list(range(indices[0], indices[-1] + 1)) else spec
+    return indices, label
+
+
+def parse_pairs_arg(pairs_arg: list[str] | None, default_pairs: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    if not pairs_arg:
+        return default_pairs
+    parsed = []
+    for item in pairs_arg:
+        if "_to_" not in item:
+            raise ValueError(f"Expected '<src>_to_<tgt>', got '{item}'")
+        src, tgt = item.split("_to_", 1)
+        if src not in L.REGISTRY or tgt not in L.REGISTRY:
+            raise ValueError(f"Unknown language code in pair '{item}'")
+        parsed.append((src, tgt))
+    return parsed
+
+
+def build_pair_vectors(
+    payload: dict,
+    src: str,
+    tgt: str,
+    layer_indices: list[int],
+    mode: str,
+    alpha: float,
+    normalize: bool,
+) -> dict[int, torch.Tensor]:
+    """Return {layer_idx: steering_vector} on CPU float32 for a (src, tgt) pair."""
+    if mode == "ovr":
+        if tgt not in payload["diffmean_ovr"]:
+            raise KeyError(f"Target '{tgt}' missing from diffmean_ovr in vectors file")
+        full_vec = payload["diffmean_ovr"][tgt]
+    else:
+        means = payload["means"]
+        if src not in means or tgt not in means:
+            raise KeyError(f"Pair ({src}, {tgt}) missing from means in vectors file")
+        full_vec = means[tgt] - means[src]
+
+    out = {}
+    for l in layer_indices:
+        v = full_vec[l].float()
+        if normalize:
+            v = v / v.norm().clamp(min=1e-8)
+        out[l] = v * alpha
+    return out
+
+
+@contextmanager
+def attach_steering_hooks(
+    layers,
+    pair_vectors: dict[int, torch.Tensor],
+    steer_window: int = 0,
+    decay: bool = False,
+    steer_prompt_all: bool = False,
+):
+    """Context manager that applies residual-stream steering during model.generate()."""
+    state = {"step": 0, "is_prefill": True}
+    dev_cache: dict[tuple[int, torch.device, torch.dtype], torch.Tensor] = {}
+    handles = []
+
+    def pre_hook(_module, args, kwargs):
+        hidden = args[0] if args else kwargs["hidden_states"]
+        if hidden.size(1) > 1:
+            state["step"] = 0
+            state["is_prefill"] = True
+        else:
+            state["step"] += 1
+            state["is_prefill"] = False
+
+    handles.append(layers[0].register_forward_pre_hook(pre_hook, with_kwargs=True))
+
+    def step_scale() -> float:
+        if steer_window <= 0:
+            return 1.0
+        step = state["step"]
+        if step > steer_window:
+            return 0.0
+        if decay:
+            return max(0.0, 1.0 - step / steer_window)
+        return 1.0
+
+    def make_hook(layer_idx: int, vec: torch.Tensor):
+        def hook(_module, _inp, output):
+            scale = step_scale()
+            if scale == 0.0:
+                return output
+            is_tuple = isinstance(output, tuple)
+            h = output[0] if is_tuple else output
+            key = (layer_idx, h.device, h.dtype)
+            v = dev_cache.get(key)
+            if v is None:
+                v = vec.to(device=h.device, dtype=h.dtype)
+                dev_cache[key] = v
+
+            if state["is_prefill"] and not steer_prompt_all and h.size(1) > 1:
+                h = h.clone()
+                h[:, -1, :] = h[:, -1, :] + scale * v
+            else:
+                h = h + scale * v
+            return (h,) + output[1:] if is_tuple else h
+        return hook
+
+    for layer_idx, vec in pair_vectors.items():
+        handles.append(layers[layer_idx].register_forward_hook(make_hook(layer_idx, vec)))
+
+    try:
+        yield
+    finally:
+        for h in handles:
+            h.remove()
+
+
+def generate_batched(model, tokenizer, prompts: list[str], batch_size: int, max_tokens: int) -> list[str]:
+    """Deterministic batched generation using left-padded inputs."""
+    input_device = model.get_input_embeddings().weight.device
+    outputs = []
+    with torch.inference_mode():
+        for start in range(0, len(prompts), batch_size):
+            batch = prompts[start : start + batch_size]
+            enc = tokenizer(batch, return_tensors="pt", padding=True).to(input_device)
+            prompt_len = enc["input_ids"].size(1)
+            gen = model.generate(
+                **enc,
+                max_new_tokens=max_tokens,
+                do_sample=False,
+                temperature=None,
+                top_p=None,
+                pad_token_id=tokenizer.pad_token_id,
+                use_cache=True,
+            )
+            for seq in gen[:, prompt_len:]:
+                outputs.append(tokenizer.decode(seq, skip_special_tokens=True).strip())
+    return outputs
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("-m", "--model", default="meta-llama/Llama-3.1-8B-Instruct")
+    p.add_argument("--vectors", type=Path, required=True, help=".pt file from extract_vectors.py")
+    p.add_argument("--track", default="t1", choices=["t1", "t2", "t3", "bonus"])
+    p.add_argument("--t3-target", default="ja", choices=L.T3_TARGETS)
+    p.add_argument("--pairs", nargs="+", default=None, help="optional subset e.g. en_to_ja ar_to_de")
+    p.add_argument("--questions-dir", type=Path, default=Path("data/validation"))
+    p.add_argument("--out", type=Path, default=Path("generations"))
+    p.add_argument("--method-name", default=None, help="custom subfolder and JSON method name")
+    p.add_argument("-k", "--num-questions", type=int, default=None,
+                   help="use only the first k questions per language (default: all)")
+    p.add_argument("--batch-size", type=int, default=8)
+    p.add_argument("--max-tokens", type=int, default=1024)
+    p.add_argument("--dtype", default="auto", choices=["auto", "float16", "bfloat16", "float32"])
+    # steering options
+    p.add_argument("--mode", default="ovr", choices=["ovr", "pairwise"],
+                   help="ovr: target vs mean of other langs; pairwise: target - source")
+    p.add_argument("--alpha", type=float, default=1.0, help="steering strength multiplier")
+    p.add_argument("--layers", default="half-last",
+                   help="layer selection: 'half-last', 'all', '16-31', '16:32', or '18,20,22'")
+    p.add_argument("--normalize", action="store_true",
+                   help="unit-normalize steering vector per layer before scaling by --alpha")
+    p.add_argument("--steer-window", type=int, default=0,
+                   help="0 = steer all tokens; N > 0 = steer prefill + first N generated tokens")
+    p.add_argument("--decay", action="store_true",
+                   help="linearly decay alpha over --steer-window generated tokens")
+    p.add_argument("--steer-prompt-all", action="store_true",
+                   help="also steer all prompt tokens on prefill (default: last prompt token only)")
+    p.add_argument("--overwrite", action="store_true")
+    args = p.parse_args()
+
+    payload = torch.load(args.vectors, map_location="cpu", weights_only=True)
+    if payload.get("model") and payload["model"] != args.model:
+        print(f"WARNING: vectors were extracted from '{payload['model']}', running on '{args.model}'")
+
+    pairs = parse_pairs_arg(args.pairs, L.pairs(args.track, args.t3_target))
+    sources = sorted({s for s, _ in pairs})
+    questions = load_questions(args.questions_dir, sources, args.num_questions)
+
+    print(f"Loading {args.model} (dtype={args.dtype})...")
+    model, tokenizer = load_model_and_tokenizer(args.model, dtype=args.dtype, padding_side="left")
+    layers = get_decoder_layers(model)
+
+    layer_indices, layer_label = parse_layers(args.layers, len(layers))
+    norm_tag = "_norm" if args.normalize else ""
+    win_tag = f"_w{args.steer_window}{'d' if args.decay else ''}" if args.steer_window > 0 else ""
+    method_tag = args.method_name or f"diffmean_{args.mode}_a{args.alpha:g}{norm_tag}_l{layer_label}{win_tag}"
+
+    track_dir = args.track if args.track != "t3" else f"t3/{args.t3_target}"
+    out_dir = args.out / args.model.split("/")[-1] / track_dir / method_tag
+
+    print(f"{args.track.upper()}: {len(pairs)} pairs | layers={layer_label} ({len(layer_indices)}/{len(layers)}) | method={method_tag}")
+
+    formatted_cache = {src: format_chat_prompts(tokenizer, questions[src]) for src in sources}
+
+    for i, (src, tgt) in enumerate(pairs, 1):
+        path = out_dir / f"{src}_to_{tgt}.json"
+        if path.exists() and not args.overwrite:
+            print(f"[{i}/{len(pairs)}] {src}->{tgt}: exists, skipping")
+            continue
+
+        pair_vecs = build_pair_vectors(
+            payload, src, tgt, layer_indices, args.mode, args.alpha, args.normalize
+        )
+        prompts = formatted_cache[src]
+        with attach_steering_hooks(
+            layers,
+            pair_vecs,
+            steer_window=args.steer_window,
+            decay=args.decay,
+            steer_prompt_all=args.steer_prompt_all,
+        ):
+            outputs = generate_batched(model, tokenizer, prompts, args.batch_size, args.max_tokens)
+
+        write_json(
+            path,
+            {
+                "source_language": src,
+                "target_language": tgt,
+                "model": args.model,
+                "method": f"steering:{method_tag}",
+                "track": args.track,
+                "results": [
+                    {
+                        "question_idx": j,
+                        "input": p,
+                        "output": o,
+                        "original_prompt": q,
+                    }
+                    for j, (q, p, o) in enumerate(zip(questions[src], prompts, outputs))
+                ],
+            },
+        )
+        print(f"[{i}/{len(pairs)}] {src}->{tgt}: {len(outputs)} generations -> {path}")
+
+    print(f"\ndone -> {out_dir}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -37,3 +37,15 @@ def load_questions(questions_dir: Path, codes: list, k: int = None) -> dict:
             raise FileNotFoundError(f"missing questions for '{code}': {path}")
         out[code] = read_lines(path, k)
     return out
+
+
+def resolve_vllm_dtype(dtype: str) -> str:
+    """Resolve 'auto' to 'bfloat16' on Ampere+ GPUs and 'float16' on older GPUs (e.g. T4)."""
+    if dtype != "auto":
+        return dtype
+    import torch
+
+    if torch.cuda.is_available() and torch.cuda.get_device_capability(0)[0] >= 8:
+        return "bfloat16"
+    return "float16"
+

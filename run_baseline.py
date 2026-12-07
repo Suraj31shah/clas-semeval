@@ -11,7 +11,7 @@ import argparse
 from pathlib import Path
 
 from clas import languages as L
-from clas.io_utils import load_questions, write_json
+from clas.io_utils import load_questions, resolve_vllm_dtype, write_json
 
 INSTRUCTIONS = {
     "none": lambda q, s, t: q,
@@ -47,6 +47,8 @@ def main() -> int:
     p.add_argument("--max-tokens", type=int, default=1024)
     p.add_argument("--max-model-len", type=int, default=4096)
     p.add_argument("--gpu-memory-utilization", type=float, default=0.90)
+    p.add_argument("--dtype", default="auto", choices=["auto", "float16", "bfloat16", "float32"],
+                   help="model dtype (auto uses float16 on pre-Ampere GPUs like T4, bfloat16 on A100/H100)")
     p.add_argument("--dry-run", action="store_true")
     args = p.parse_args()
     args.instruction = args.instruction or ("refusal" if args.track == "bonus" else "english")
@@ -67,7 +69,7 @@ def main() -> int:
 
     questions = load_questions(args.questions_dir, sources, args.num_questions)
     model = LLM(model=args.model, tensor_parallel_size=max(1, torch.cuda.device_count()),
-                max_model_len=args.max_model_len, dtype="bfloat16",
+                max_model_len=args.max_model_len, dtype=resolve_vllm_dtype(args.dtype),
                 gpu_memory_utilization=args.gpu_memory_utilization, trust_remote_code=True)
     params = SamplingParams(temperature=0.0, max_tokens=args.max_tokens, seed=0)
 

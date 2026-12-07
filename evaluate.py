@@ -19,7 +19,7 @@ import re
 from pathlib import Path
 
 from clas import languages as L
-from clas.io_utils import read_json, write_json
+from clas.io_utils import read_json, resolve_vllm_dtype, write_json
 
 OR_SYSTEM = """You are an impartial judge evaluating a response from a language steering experiment. A question was asked in {source}, and the model was steered to respond in {target}.
 
@@ -174,6 +174,8 @@ def main() -> int:
     p.add_argument("--skip-judge", action="store_true", help="LFS only")
     p.add_argument("--max-model-len", type=int, default=8192)
     p.add_argument("--gpu-memory-utilization", type=float, default=0.90)
+    p.add_argument("--dtype", default="auto", choices=["auto", "float16", "bfloat16", "float32"],
+                   help="judge dtype (auto uses float16 on pre-Ampere GPUs like T4, bfloat16 on A100/H100)")
     p.add_argument("--lid-min-confidence", type=float, default=0.9,
                    help="fastText LID probability threshold; below this an output counts as not matching the target language")
     args = p.parse_args()
@@ -201,7 +203,7 @@ def main() -> int:
         from vllm import LLM, SamplingParams
 
         judge = LLM(model=args.judge_model, tensor_parallel_size=max(1, torch.cuda.device_count()),
-                    max_model_len=args.max_model_len, dtype="bfloat16",
+                    max_model_len=args.max_model_len, dtype=resolve_vllm_dtype(args.dtype),
                     gpu_memory_utilization=args.gpu_memory_utilization, trust_remote_code=True)
         judged = judge_all(files, judge,
                            SamplingParams(temperature=0.0, max_tokens=512, seed=0),
