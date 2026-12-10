@@ -65,23 +65,30 @@ def build_pair_vectors(
     mode: str,
     alpha: float,
     normalize: bool,
+    match_layer_norm: bool = False,
 ) -> dict[int, torch.Tensor]:
     """Return {layer_idx: steering_vector} on CPU float32 for a (src, tgt) pair."""
+    means = payload["means"]
     if mode == "ovr":
         if tgt not in payload["diffmean_ovr"]:
             raise KeyError(f"Target '{tgt}' missing from diffmean_ovr in vectors file")
         full_vec = payload["diffmean_ovr"][tgt]
     else:
-        means = payload["means"]
         if src not in means or tgt not in means:
             raise KeyError(f"Pair ({src}, {tgt}) missing from means in vectors file")
         full_vec = means[tgt] - means[src]
+
+    if match_layer_norm:
+        stacked_means = torch.stack(list(means.values()), dim=0).float()  # [N_langs, L, D]
+        mean_res_norms = stacked_means.norm(dim=-1).mean(dim=0)           # [L]
 
     out = {}
     for l in layer_indices:
         v = full_vec[l].float()
         if normalize:
             v = v / v.norm().clamp(min=1e-8)
+        elif match_layer_norm:
+            v = v / v.norm().clamp(min=1e-8) * mean_res_norms[l]
         out[l] = v * alpha
     return out
 
@@ -92,6 +99,7 @@ def attach_steering_hooks(
     pair_vectors: dict[int, torch.Tensor],
     steer_window: int = 0,
     decay: bool = False,
+    tail_scale: float = 0.0,
     steer_prompt_all: bool = False,
 ):
     """Context manager that applies residual-stream steering during model.generate()."""
@@ -114,10 +122,10 @@ def attach_steering_hooks(
         if steer_window <= 0:
             return 1.0
         step = state["step"]
-        if step > steer_window:
-            return 0.0
+        if step >= steer_window:
+            return tail_scale
         if decay:
-            return max(0.0, 1.0 - step / steer_window)
+            return 1.0 - (1.0 - tail_scale) * (step / steer_window)
         return 1.0
 
     def make_hook(layer_idx: int, vec: torch.Tensor):
@@ -174,14 +182,23 @@ def main() -> int:
                    help="layer selection: 'half-last', 'all', '16-31', '16:32', or '18,20,22'")
     p.add_argument("--normalize", action="store_true",
                    help="unit-normalize steering vector per layer before scaling by --alpha")
+    p.add_argument("--match-layer-norm", action="store_true",
+                   help="scale steering vector per layer to the mean residual norm (alpha becomes fraction of residual norm)")
     p.add_argument("--steer-window", type=int, default=0,
                    help="0 = steer all tokens; N > 0 = steer prefill + first N generated tokens")
     p.add_argument("--decay", action="store_true",
                    help="linearly decay alpha over --steer-window generated tokens")
+    p.add_argument("--tail-scale", type=float, default=0.0,
+                   help="minimum scale ratio kept after --steer-window tokens (0.0 to 1.0)")
     p.add_argument("--steer-prompt-all", action="store_true",
                    help="also steer all prompt tokens on prefill (default: last prompt token only)")
     p.add_argument("--overwrite", action="store_true")
     args = p.parse_args()
+
+    if args.normalize and args.match_layer_norm:
+        p.error("--normalize and --match-layer-norm are mutually exclusive.")
+    if not (0.0 <= args.tail_scale <= 1.0):
+        p.error("--tail-scale must be between 0.0 and 1.0.")
 
     payload = torch.load(args.vectors, map_location="cpu", weights_only=True)
     if payload.get("model") and payload["model"] != args.model:
@@ -196,8 +213,9 @@ def main() -> int:
     layers = get_decoder_layers(model)
 
     layer_indices, layer_label = parse_layers(args.layers, len(layers))
-    norm_tag = "_norm" if args.normalize else ""
-    win_tag = f"_w{args.steer_window}{'d' if args.decay else ''}" if args.steer_window > 0 else ""
+    norm_tag = "_norm" if args.normalize else "_lnorm" if args.match_layer_norm else ""
+    tail_tag = f"t{args.tail_scale:g}" if args.tail_scale > 0 else ""
+    win_tag = f"_w{args.steer_window}{'d' if args.decay else ''}{tail_tag}" if args.steer_window > 0 else ""
     method_tag = args.method_name or f"diffmean_{args.mode}_a{args.alpha:g}{norm_tag}_l{layer_label}{win_tag}"
 
     track_dir = args.track if args.track != "t3" else f"t3/{args.t3_target}"
@@ -214,7 +232,7 @@ def main() -> int:
             continue
 
         pair_vecs = build_pair_vectors(
-            payload, src, tgt, layer_indices, args.mode, args.alpha, args.normalize
+            payload, src, tgt, layer_indices, args.mode, args.alpha, args.normalize, args.match_layer_norm
         )
         prompts = formatted_cache[src]
         with attach_steering_hooks(
@@ -222,6 +240,7 @@ def main() -> int:
             pair_vecs,
             steer_window=args.steer_window,
             decay=args.decay,
+            tail_scale=args.tail_scale,
             steer_prompt_all=args.steer_prompt_all,
         ):
             outputs = generate_batched(model, tokenizer, prompts, args.batch_size, args.max_tokens)
