@@ -82,6 +82,7 @@ def compute_language_means(
                     truncation=True,
                     max_length=max_length,
                 )
+                enc.pop("token_type_ids", None)
                 active_mask["tensor"] = enc["attention_mask"]
                 enc = {k: v.to(input_device) for k, v in enc.items()}
                 model(**enc, use_cache=False)

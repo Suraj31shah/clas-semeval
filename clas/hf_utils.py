@@ -74,7 +74,9 @@ def generate_batched(model, tokenizer, prompts: list[str], batch_size: int, max_
     with torch.inference_mode():
         for start in range(0, len(prompts), batch_size):
             batch = prompts[start : start + batch_size]
-            enc = tokenizer(batch, return_tensors="pt", padding=True).to(input_device)
+            enc = tokenizer(batch, return_tensors="pt", padding=True)
+            enc.pop("token_type_ids", None)
+            enc = enc.to(input_device)
             prompt_len = enc["input_ids"].size(1)
             gen = model.generate(
                 **enc,
