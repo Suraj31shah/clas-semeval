@@ -221,6 +221,8 @@ __marimo__/
 data/
 vectors/
 generations/
+generations_*/
+kaggle/
 *.pt
 *.pth
 *.safetensors
