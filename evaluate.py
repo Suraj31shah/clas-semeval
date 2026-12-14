@@ -154,7 +154,19 @@ def judge_all_hf(files: list, model, tokenizer, batch_size: int = 8, thinking: b
         except TypeError:
             p = tokenizer.apply_chat_template(m, tokenize=False, add_generation_prompt=True)
         prompts.append(p)
-    texts = generate_batched(model, tokenizer, prompts, batch_size=batch_size, max_tokens=512)
+    order = sorted(range(len(prompts)), key=lambda idx: len(prompts[idx]))
+    texts_sorted = generate_batched(
+        model,
+        tokenizer,
+        [prompts[idx] for idx in order],
+        batch_size=batch_size,
+        max_tokens=512,
+        log_every=10,
+        label="judge",
+    )
+    texts = [""] * len(prompts)
+    for idx, text in zip(order, texts_sorted):
+        texts[idx] = text
     return score_judge_texts(files, index, texts)
 
 

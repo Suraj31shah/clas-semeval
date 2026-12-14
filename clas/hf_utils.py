@@ -67,12 +67,24 @@ def format_chat_prompts(tokenizer, texts: list) -> list:
     ]
 
 
-def generate_batched(model, tokenizer, prompts: list[str], batch_size: int, max_tokens: int) -> list[str]:
+def generate_batched(
+    model,
+    tokenizer,
+    prompts: list[str],
+    batch_size: int,
+    max_tokens: int,
+    log_every: int = 0,
+    label: str = "generate",
+) -> list[str]:
     """Deterministic batched generation using left-padded inputs."""
+    import time
+
     input_device = model.get_input_embeddings().weight.device
     outputs = []
+    total_batches = (len(prompts) + batch_size - 1) // batch_size if prompts else 0
+    t0 = time.monotonic()
     with torch.inference_mode():
-        for start in range(0, len(prompts), batch_size):
+        for batch_idx, start in enumerate(range(0, len(prompts), batch_size), 1):
             batch = prompts[start : start + batch_size]
             enc = tokenizer(batch, return_tensors="pt", padding=True)
             enc.pop("token_type_ids", None)
@@ -89,6 +101,15 @@ def generate_batched(model, tokenizer, prompts: list[str], batch_size: int, max_
             )
             for seq in gen[:, prompt_len:]:
                 outputs.append(tokenizer.decode(seq, skip_special_tokens=True).strip())
+            if log_every and (batch_idx == 1 or batch_idx % log_every == 0 or batch_idx == total_batches):
+                elapsed = time.monotonic() - t0
+                eta = elapsed * (total_batches - batch_idx) / batch_idx
+                print(
+                    f"  [{label}] batch {batch_idx}/{total_batches} "
+                    f"({len(outputs)}/{len(prompts)} prompts) | "
+                    f"elapsed {elapsed/60:.1f}m | eta {eta/60:.1f}m",
+                    flush=True,
+                )
     return outputs
 
 
