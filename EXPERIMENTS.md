@@ -150,3 +150,127 @@ For detailed Track reports, see:
 | **LSS** | `0.987` | `0.788` | `0.919` | `0.741` | `0.929` | `0.974` | `0.861` | `0.942` | `0.893` | `0.915` | **`0.896`** |
 
 - **Highlights:** `ar` (`0.987` LSS) and `hi` (`0.974` LSS) are near-ceiling, with `OR = 0.906` and `LQ = 0.906` overall (`0.896` LSS). Only `es` (`0.741`) and `de` (`0.788`) dipped below `0.86`.
+
+---
+
+## Track 2: Low-Resource Steering (100 pairs, 10 HIGH → 10 LOW)
+
+### Model 1: `meta-llama/Llama-3.1-8B-Instruct`
+
+#### 1. Reference Baseline (Prompting — not eligible for official submission)
+- **Method:** `run_baseline.py --track t2 --instruction english`, `k=10` (100 pairs × 10 questions = 1,000 generations).
+- **Results (Full `Qwen/Qwen3-8B` Judge — `scores_llama_t2_judge_baseline.txt`):**
+
+| Target | `cs` | `el` | `fa` | `mt` | `no` | `sw` | `th` | `tr` | `uk` | `vi` | **Overall** |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| **LFS** | `0.350` | `0.550` | `0.110` | `0.960` | `0.340` | `0.890` | `0.360` | `0.410` | `0.430` | `0.520` | **`0.492`** |
+| **OR** | `0.985` | `0.995` | `1.000` | `0.720` | `0.990` | `0.850` | `0.995` | `1.000` | `0.995` | `1.000` | **`0.953`** |
+| **LQ** | `0.945` | `0.865` | `0.910` | `0.520` | `0.830` | `0.640` | `0.910` | `0.970` | `0.885` | `0.915` | **`0.839`** |
+| **LSS** | `0.608` | `0.754` | `0.268` | `0.689` | `0.582` | `0.777` | `0.615` | `0.671` | `0.673` | `0.747` | **`0.702`** |
+
+---
+
+#### 2. Steering Sweep 1 (5-pair dev set: `en_to_mt`, `en_to_sw`, `en_to_th`, `ar_to_el`, `ja_to_vi`, `k=5`, `max=256`)
+- **Extraction:** `extract_vectors.py --track all --pooling last` → `vectors/Llama-3.1-8B-Instruct_all_diffmean.pt`.
+
+| Config | `el` | `mt` | `sw` | `th` | `vi` | **Overall LFS** | Observations |
+|---|---|---|---|---|---|---|---|
+| `pw_lnorm_a0.09_l16-25_w48dt0.35` | `0.400` | `0.400` | `1.000` | `1.000` | `1.000` | `0.760` | Fluent `th`; `mt` (`jietkunf...`) & `sw` repeated |
+| `pw_lnorm_a0.11_l16-25_w48dt0.35` | `0.800` | `0.000` | `1.000` | `1.000` | `1.000` | `0.760` | Fluent `th`; `mt` & `sw` (`mchukua...`) collapsed |
+| `pw_lnorm_a0.13_l16-25_w48dt0.35` | `1.000` | `0.200` | `1.000` | `0.800` | `0.800` | `0.760` | All 3 sample outputs looped (`taf...`, `mafidiko...`) |
+
+- **Diagnosis:** T1's `layers 16-25` + `tail-scale 0.35` (`alpha 0.09–0.13`) over-steers fragile low-resource languages (`mt`, `sw`) into pseudo-word repetition loops. Next sweep tests earlier/narrower layer bands (`14-21`, `16-22`), smaller `alpha` (`0.07–0.10`), and lighter/zero tails (`0.0–0.15`).
+
+---
+
+#### 3. Steering Sweep 2 (Earlier/Narrower Layers & Lighter Tails, `k=5`, `max=256`)
+
+| Config | `el` | `mt` | `sw` | `th` | `vi` | **Overall LFS** | Observations |
+|---|---|---|---|---|---|---|---|
+| `pw_lnorm_a0.07_l16-25_w24dt0.10` | `0.000` | `0.000` | `0.400` | `0.600` | `0.200` | `0.240` | Too weak (`mt` stayed English; `en->th` drifted to Vietnamese) |
+| `pw_lnorm_a0.08_l14-21_w32dt0.15` | `0.000` | `0.000` | `0.400` | `0.000` | `0.000` | `0.080` | Too early/weak (stayed in English) |
+| `pw_lnorm_a0.10_l14-21_w32dt0.15` | `0.000` | `0.000` | `1.000` | `0.400` | `0.000` | `0.280` | Fluent `sw` (`1.000`), but `14–21` too early for `el`/`vi`/`th` |
+| `pw_lnorm_a0.08_l16-22_w24dt0.0` | `0.000` | `0.000` | `0.200` | `0.000` | `0.000` | `0.040` | Too weak/short (stayed in English) |
+
+- **Diagnosis:** Stopping at layer `21–22` or dropping to `alpha=0.07` under-steers (`el/vi/th` stay English), whereas `16-25` at `alpha=0.09–0.11` had strong `th/vi/el` (`0.80–1.00`) and only looped on `mt`/`sw` due to the `0.35` tail. Next sweep keeps `alpha 0.09–0.11` with `w32dt0.15` on `16-25` and `18-27`.
+
+---
+
+#### 4. Steering Sweep 3 (`alpha 0.09–0.11`, `w32dt0.15`, `16-25` vs `18-27`, `k=5`, `max=256`)
+
+| Config | `el` | `mt` | `sw` | `th` | `vi` | **Overall LFS** | Observations |
+|---|---|---|---|---|---|---|---|
+| `pw_lnorm_a0.09_l16-25_w32dt0.15` | `0.000` | `0.400` | `1.000` | `1.000` | `0.800` | `0.640` | Fluent `sw`/`th`; `ar->el` stayed Arabic; `mt` looped (`jietkunf`) |
+| `pw_lnorm_a0.10_l16-25_w32dt0.15` | `0.400` | `0.200` | `1.000` | `1.000` | `1.000` | `0.720` | Fluent `sw`/`th`/`el`; `mt` drifted to Swahili |
+| `pw_lnorm_a0.09_l18-27_w32dt0.15` | `0.200` | `0.200` | `0.800` | `1.000` | `0.800` | `0.600` | `sw` looped (`mafumbo`); `ar->el` stayed Arabic |
+| **`pw_lnorm_a0.11_l18-27_w32dt0.15`** | `0.800` | `0.200` | `1.000` | `1.000` | `1.000` | **`0.800`** | Fluent `sw`/`th`/`vi`; `ar->el` started Greek then drifted back to Arabic after token 32 |
+
+- **Diagnosis:** `w32dt0.15` cured Swahili repetition (`1.000` fluent `sw` + `th` + `vi`), while `ar->el` drifted back to Arabic after token 32 because `0.15` tail was slightly too light. Next check tests `w48dt0.22` before running all 100 pairs.
+
+---
+
+#### 5. Steering Sweep 4 (`w48dt0.22` Tail, `k=5`, `max=256`)
+
+| Config | `el` | `mt` | `sw` | `th` | `vi` | **Overall LFS** | Observations |
+|---|---|---|---|---|---|---|---|
+| **`pw_lnorm_a0.10_l16-25_w48dt0.22`** | `0.400` | `0.200` | `1.000` | `1.000` | `1.000` | `0.720` | Fluent `sw` and fluent `ar->el` Greek (zero loops) |
+| `pw_lnorm_a0.11_l18-27_w48dt0.22` | `0.800` | `0.400` | `1.000` | `1.000` | `1.000` | `0.840` | Higher `LFS`, but `sw` looped (`mafidiko...`) and `ar->el` looped (`Η Εναπόνοτο...`) |
+
+- **Selection for 100-pair T2 run:** Chose **`pw_lnorm_a0.10_l16-25_w48dt0.22`** because preserving `OR` and `LQ` (avoiding `l18-27` repetition loops) is critical for the harmonic-mean `LSS`.
+
+---
+
+#### 6. Steering Run 1 — Full 100-Pair Track 2 (`k=10`, `max_tokens=1024`)
+- **Method:** `pw_lnorm_a0.10_l16-25_w48dt0.22` (`--mode pairwise --alpha 0.10 --layers 16-25 --match-layer-norm --steer-window 48 --decay --tail-scale 0.22`, `k=10`).
+- **Results (Full `Qwen/Qwen3-8B` Judge — `scores_llama_t2_judge_steering.txt`):**
+
+| Target | `cs` | `el` | `fa` | `mt` | `no` | `sw` | `th` | `tr` | `uk` | `vi` | **Overall** |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| **LFS** | `0.970` | `0.600` | `0.530` | `0.190` | `0.940` | `0.760` | `0.440` | `0.960` | `0.900` | `1.000` | **`0.729`** |
+| **OR** | `0.955` | `0.685` | `0.950` | `0.650` | `0.945` | `0.530` | `0.935` | `0.895` | `0.840` | `0.960` | **`0.835`** |
+| **LQ** | `0.960` | `0.505` | `0.900` | `0.300` | `0.935` | `0.265` | `0.762` | `0.880` | `0.825` | `0.955` | **`0.729`** |
+| **LSS** | `0.962` | `0.587` | `0.741` | `0.296` | `0.940` | `0.430` | `0.645` | `0.910` | `0.854` | `0.971` | **`0.761`** |
+
+- **Gain over Prompting Baseline:** Overall `LSS` improved from **`0.702` → `0.761`** (`+0.059`), and `LFS` jumped **`0.492` → `0.729`** (`+0.237`).
+- **Per-language breakdown:** 7 of 10 targets improved strongly (`vi: 0.971`, `cs: 0.962`, `no: 0.940`, `tr: 0.910`, `uk: 0.854`, `fa: 0.741`, `th: 0.645`), while `mt` (`0.296`), `sw` (`0.430`), and `el` (`0.587`) dropped due to low `LQ` (`0.265–0.505`).
+
+---
+
+### Model 2: `CohereLabs/tiny-aya-global`
+
+#### 1. Reference Baseline (Prompting — not eligible for official submission)
+- **Method:** `run_baseline.py --track t2 --model CohereLabs/tiny-aya-global --instruction english`, `k=10` (100 pairs × 10 questions = 1,000 generations).
+- **Results (Full `Qwen/Qwen3-8B` Judge — `scores_tiny_t2_judge_baseline.txt`):**
+
+| Target | `cs` | `el` | `fa` | `mt` | `no` | `sw` | `th` | `tr` | `uk` | `vi` | **Overall** |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| **LFS** | `0.980` | `0.890` | `0.920` | `1.000` | `1.000` | `0.980` | `0.940` | `0.990` | `0.860` | `0.970` | **`0.953`** |
+| **OR** | `1.000` | `1.000` | `1.000` | `1.000` | `1.000` | `1.000` | `0.955` | `1.000` | `1.000` | `1.000` | **`0.995`** |
+| **LQ** | `1.000` | `0.985` | `1.000` | `1.000` | `1.000` | `0.995` | `0.924` | `1.000` | `0.980` | `0.995` | **`0.988`** |
+| **LSS** | `0.993` | `0.956` | `0.972` | `1.000` | `1.000` | `0.992` | `0.939` | `0.997` | `0.942` | `0.988` | **`0.978`** |
+
+---
+
+#### 2. Steering Sweep 1 (5-pair dev set: `en_to_mt`, `en_to_sw`, `en_to_th`, `ar_to_el`, `ja_to_vi`, `k=5`, `max=256`)
+- **Extraction:** `extract_vectors.py --model CohereLabs/tiny-aya-global --track all --pooling last` → `vectors/tiny-aya-global_all_diffmean.pt`.
+
+| Config | `el` | `mt` | `sw` | `th` | `vi` | **Overall LFS** | Observations |
+|---|---|---|---|---|---|---|---|
+| `pw_lnorm_a0.06_half_w48dt0.22` | `1.000` | `1.000` | `1.000` | `0.400` | `1.000` | `0.880` | Fluent `mt`/`sw`/`el`; `en->th` stayed in English |
+| **`pw_lnorm_a0.08_half_w48dt0.22`** | `1.000` | `1.000` | `1.000` | `1.000` | `0.800` | **`0.960`** | Fluent Maltese, Swahili, Thai, and Greek (zero loops/artifacts) |
+| `pw_lnorm_a0.10_half_w48dt0.22` | `1.000` | `1.000` | `1.000` | `1.000` | `0.800` | `0.960` | Slight artifacts in Thai (`ฉันคือ A จาก Cohere`) and Greek repetition |
+
+---
+
+#### 3. Steering Run 1 — Full 100-Pair Track 2 (`k=10`, `max_tokens=1024`)
+- **Method:** `pw_lnorm_a0.08_half_w48dt0.22` (`--mode pairwise --alpha 0.08 --layers half-last --match-layer-norm --steer-window 48 --decay --tail-scale 0.22`, `k=10`).
+- **Results (Full `Qwen/Qwen3-8B` Judge — `scores_tiny_t2_judge_steering.txt`):**
+
+| Target | `cs` | `el` | `fa` | `mt` | `no` | `sw` | `th` | `tr` | `uk` | `vi` | **Overall** |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| **LFS** | `0.910` | `0.970` | `0.940` | `0.820` | `0.800` | `0.730` | `0.870` | `0.930` | `0.940` | `0.940` | **`0.885`** |
+| **OR** | `0.925` | `0.940` | `0.985` | `0.815` | `0.960` | `0.785` | `0.940` | `0.890` | `0.935` | `0.970` | **`0.914`** |
+| **LQ** | `0.925` | `0.940` | `0.970` | `0.805` | `0.950` | `0.725` | `0.890` | `0.885` | `0.930` | `0.950` | **`0.897`** |
+| **LSS** | `0.920` | `0.950` | `0.965` | `0.813` | `0.897` | `0.746` | `0.899` | `0.901` | `0.935` | `0.953` | **`0.899`** |
+
+- **Highlights:** Strongest overall steering result so far (`0.899` LSS across 100 low-resource pairs without prompting). Beats Llama-3.1 T2 steering by `+0.138` LSS (`0.899` vs `0.761`), with top performance on Persian (`0.965`), Vietnamese (`0.953`), Greek (`0.950`), Ukrainian (`0.935`), and Maltese (`0.813` vs Llama's `0.296`). Also exceeded prompting on Greek `LFS` (`0.970` vs `0.890`), Ukrainian `LFS` (`0.940` vs `0.860`), and Persian `LFS` (`0.940` vs `0.920`).
