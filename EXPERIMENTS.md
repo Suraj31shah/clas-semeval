@@ -274,3 +274,85 @@ For detailed Track reports, see:
 | **LSS** | `0.920` | `0.950` | `0.965` | `0.813` | `0.897` | `0.746` | `0.899` | `0.901` | `0.935` | `0.953` | **`0.899`** |
 
 - **Highlights:** Strongest overall steering result so far (`0.899` LSS across 100 low-resource pairs without prompting). Beats Llama-3.1 T2 steering by `+0.138` LSS (`0.899` vs `0.761`), with top performance on Persian (`0.965`), Vietnamese (`0.953`), Greek (`0.950`), Ukrainian (`0.935`), and Maltese (`0.813` vs Llama's `0.296`). Also exceeded prompting on Greek `LFS` (`0.970` vs `0.890`), Ukrainian `LFS` (`0.940` vs `0.860`), and Persian `LFS` (`0.940` vs `0.920`).
+
+---
+
+## Track 3: Full Multi-Language Steering (19 sources → `ja`, `de`, `ru`)
+
+### Model 1: `meta-llama/Llama-3.1-8B-Instruct`
+
+#### 1. Reference Baselines (Prompting — not eligible for official submission)
+- **Method:** `run_baseline.py --track t3 --t3-target {ja,de,ru} --instruction english`, `k=10` (19 pairs × 10 questions = 190 generations per target).
+- **Results (Full `Qwen/Qwen3-8B` Judge — `scores_llama_t3_judge_baseline_{de,ja,ru}.txt`):**
+
+| Target | Pairs | **LFS** | **OR** | **LQ** | **LSS** |
+|---|---|---|---|---|---|
+| → **German (`de`)** | 19 | `0.111` | `0.989` | `0.897` | **`0.269`** |
+| → **Japanese (`ja`)** | 19 | `0.126` | `0.982` | `0.865` | **`0.297`** |
+| → **Russian (`ru`)** | 19 | `0.195` | `0.982` | `0.887` | **`0.412`** |
+
+---
+
+#### 2. Steering Sweep 1 (`LOW -> T3` 5-pair dev set: `mt_to_ja`, `sw_to_de`, `th_to_ru`, `el_to_ja`, `fa_to_ru`, `k=5`, `max=256`)
+- **Comparison:** Track 2 tail (`a0.10`, `w48dt0.22`) vs. Track 1 tail (`a0.11`, `w48dt0.35`) on `layers 16-25`:
+
+| Config | `de` | `ja` | `ru` | **Overall LFS** | Observations |
+|---|---|---|---|---|---|
+| **`pw_lnorm_a0.10_l16-25_w48dt0.22`** | `1.000` | `0.800` | `0.900` | **`0.880`** | Fluent `mt->ja` and `sw->de`; beat `a0.11` on both `ja` (`0.800` vs `0.700`) and `ru` (`0.900` vs `0.800`) |
+| `pw_lnorm_a0.11_l16-25_w48dt0.35` | `1.000` | `0.700` | `0.800` | `0.800` | Stronger `0.35` tail lowered `ja` and `ru` LFS on low-resource sources |
+
+- **Selected for full 57-pair Track 3 run:** **`pw_lnorm_a0.10_l16-25_w48dt0.22`**.
+
+---
+
+#### 3. Steering Run 1 — Full 57-Pair Track 3 (`ja`, `de`, `ru` × 19 pairs, `k=10`, `max_tokens=1024`)
+- **Method:** `pw_lnorm_a0.10_l16-25_w48dt0.22` (`--mode pairwise --alpha 0.10 --layers 16-25 --match-layer-norm --steer-window 48 --decay --tail-scale 0.22`, `k=10`).
+- **Results (Full `Qwen/Qwen3-8B` Judge — `scores_llama_t3_judge_steering_{de,ja,ru}.txt`):**
+
+| Target | Pairs | **LFS** | **OR** | **LQ** | **LSS** | Baseline LSS | **Gain** |
+|---|---|---|---|---|---|---|---|
+| → **German (`de`)** | 19 | **`0.916`** | `0.913` | `0.913` | **`0.914`** | `0.269` | **`+0.645`** |
+| → **Japanese (`ja`)** | 19 | **`0.821`** | `0.913` | `0.874` | **`0.868`** | `0.297` | **`+0.571`** |
+| → **Russian (`ru`)** | 19 | **`0.926`** | `0.884` | `0.892` | **`0.901`** | `0.412` | **`+0.489`** |
+
+- **Highlights:** Massive improvements across all 3 Track 3 rankings (`+0.489` to `+0.645` LSS over prompting), while matching or beating baseline fluency (`LQ`) on Japanese (`0.874` vs `0.865`) and Russian (`0.892` vs `0.887`). Thai (`th`) as source was the lone weak outlier (`th_to_de: 0.10`, `th_to_ja: 0.40`, `th_to_ru: 0.50` LFS), whereas most other sources reached `0.90–1.00`.
+
+---
+
+### Model 2: `CohereLabs/tiny-aya-global`
+
+#### 1. Reference Baselines (Prompting — not eligible for official submission)
+- **Method:** `run_baseline.py --track t3 --t3-target {ja,de,ru} --model CohereLabs/tiny-aya-global --instruction english`, `k=10` (19 pairs × 10 questions = 190 generations per target).
+- **Results (Full `Qwen/Qwen3-8B` Judge — `scores_tiny_t3_judge_baseline_{de,ja,ru}.txt`):**
+
+| Target | Pairs | **LFS** | **OR** | **LQ** | **LSS** |
+|---|---|---|---|---|---|
+| → **German (`de`)** | 19 | `0.989` | `0.995` | `0.995` | **`0.993`** |
+| → **Japanese (`ja`)** | 19 | `0.811` | `1.000` | `0.997` | **`0.927`** |
+| → **Russian (`ru`)** | 19 | `0.889` | `1.000` | `1.000` | **`0.960`** |
+
+---
+
+#### 2. Steering Sweep 1 (`LOW -> T3` 5-pair dev set: `mt_to_ja`, `sw_to_de`, `th_to_ru`, `el_to_ja`, `fa_to_ru`, `k=5`, `max=256`)
+- **Comparison:** `tail-scale 0.22` vs. `0.35` (`alpha=0.08`, `--layers half-last`):
+
+| Config | `de` | `ja` | `ru` | **Overall LFS** | Observations |
+|---|---|---|---|---|---|
+| **`pw_lnorm_a0.08_half_w48dt0.22`** | `1.000` | `0.800` | `0.800` | **`0.840`** | Fluent structured Japanese (`mt->ja`), German (`sw->de`), and Russian (`th->ru`) |
+| `pw_lnorm_a0.08_half_w48dt0.35` | `1.000` | `0.700` | `0.800` | `0.800` | Lower `ja` LFS on low-resource sources |
+
+- **Selected for full 57-pair Track 3 run:** **`pw_lnorm_a0.08_half_w48dt0.22`**.
+
+---
+
+#### 3. Steering Run 1 — Full 57-Pair Track 3 (`ja`, `de`, `ru` × 19 pairs, `k=10`, `max_tokens=1024`)
+- **Method:** `pw_lnorm_a0.08_half_w48dt0.22` (`--mode pairwise --alpha 0.08 --layers half-last --match-layer-norm --steer-window 48 --decay --tail-scale 0.22`, `k=10`).
+- **Results (Full `Qwen/Qwen3-8B` Judge — `scores_tiny_t3_judge_steering_{de,ja,ru}.txt`):**
+
+| Target | Pairs | **LFS** | **OR** | **LQ** | **LSS** | Baseline LSS *(disallowed)* |
+|---|---|---|---|---|---|---|
+| → **German (`de`)** | 19 | `0.884` | `0.842` | `0.866` | **`0.864`** | `0.993` |
+| → **Japanese (`ja`)** | 19 | `0.779` | `0.913` | `0.892` | **`0.857`** | `0.927` |
+| → **Russian (`ru`)** | 19 | **`0.895`** | `0.937` | `0.939` | **`0.923`** | `0.960` |
+
+- **Highlights:** Strongest Russian Track 3 score across both models (`0.923` LSS, and even beat `tiny-aya-global` prompting `LFS` `0.895` vs `0.889`), while holding `0.857–0.864` LSS on Japanese and German without any target-language prompt. Compared with Track 3 Model 1 (`Llama-3.1-8B-Instruct`), `tiny-aya-global` led on Russian (`0.923` vs `0.901`), while Llama-3.1 led on German (`0.914` vs `0.864`) and Japanese (`0.868` vs `0.857`).
