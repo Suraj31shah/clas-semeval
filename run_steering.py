@@ -93,6 +93,20 @@ def build_pair_vectors(
     return out
 
 
+def _has_confirmed_loop(hist: list[int]) -> bool:
+    """Return True if recent tokens show an immediate n-gram or low-diversity loop."""
+    n = len(hist)
+    if n >= 3 and hist[-1] == hist[-2] == hist[-3]:
+        return True
+    if n >= 4 and hist[-4:-2] == hist[-2:]:
+        return True
+    if n >= 6 and hist[-6:-3] == hist[-3:]:
+        return True
+    if n >= 12 and len(set(hist[-12:])) <= 4:
+        return True
+    return False
+
+
 @contextmanager
 def attach_steering_hooks(
     layers,
@@ -101,11 +115,49 @@ def attach_steering_hooks(
     decay: bool = False,
     tail_scale: float = 0.0,
     steer_prompt_all: bool = False,
+    prompt_scale: float = 0.0,
+    loop_backoff: bool = False,
+    embed_layer=None,
+    ignore_token_ids: set[int] | None = None,
 ):
     """Context manager that applies residual-stream steering during model.generate()."""
-    state = {"step": 0, "is_prefill": True}
+    state = {
+        "step": 0,
+        "is_prefill": True,
+        "hist": None,
+        "backoff": None,
+        "backoff_cache": {},
+    }
     dev_cache: dict[tuple[int, torch.device, torch.dtype], torch.Tensor] = {}
     handles = []
+    skip_ids = {t for t in (ignore_token_ids or set()) if t is not None}
+
+    if loop_backoff and embed_layer is not None:
+        def embed_pre_hook(_module, args, kwargs):
+            input_ids = args[0] if args else kwargs.get("input_ids")
+            if input_ids is None:
+                return
+            bsz, seq_len = input_ids.shape[:2]
+            if seq_len > 1:
+                state["hist"] = [[] for _ in range(bsz)]
+                state["backoff"] = [1.0] * bsz
+                state["backoff_cache"].clear()
+            elif state["backoff"] is not None:
+                state["backoff_cache"].clear()
+                for b in range(min(bsz, len(state["backoff"]))):
+                    if state["backoff"][b] == 0.0:
+                        continue
+                    tok = int(input_ids[b, 0].item())
+                    if tok in skip_ids:
+                        continue
+                    hist = state["hist"][b]
+                    hist.append(tok)
+                    if _has_confirmed_loop(hist):
+                        state["backoff"][b] = 0.0
+                    elif len(hist) >= 2 and hist[-1] == hist[-2]:
+                        state["backoff"][b] = min(state["backoff"][b], 0.25)
+
+        handles.append(embed_layer.register_forward_pre_hook(embed_pre_hook, with_kwargs=True))
 
     def pre_hook(_module, args, kwargs):
         hidden = args[0] if args else kwargs["hidden_states"]
@@ -115,6 +167,7 @@ def attach_steering_hooks(
         else:
             state["step"] += 1
             state["is_prefill"] = False
+            state["backoff_cache"].clear()
 
     handles.append(layers[0].register_forward_pre_hook(pre_hook, with_kwargs=True))
 
@@ -127,6 +180,21 @@ def attach_steering_hooks(
         if decay:
             return 1.0 - (1.0 - tail_scale) * (step / steer_window)
         return 1.0
+
+    def get_backoff_tensor(device: torch.device, dtype: torch.dtype, bsz: int):
+        backoff = state["backoff"]
+        if backoff is None or len(backoff) != bsz:
+            return None
+        if all(x == 1.0 for x in backoff):
+            return None
+        key = (device, dtype)
+        t = state["backoff_cache"].get(key)
+        if t is None:
+            t = torch.tensor(backoff, device=device, dtype=dtype).view(bsz, 1, 1)
+            state["backoff_cache"][key] = t
+        return t
+
+    eff_prompt_scale = 1.0 if steer_prompt_all else prompt_scale
 
     def make_hook(layer_idx: int, vec: torch.Tensor):
         def hook(_module, _inp, output):
@@ -141,11 +209,22 @@ def attach_steering_hooks(
                 v = vec.to(device=h.device, dtype=h.dtype)
                 dev_cache[key] = v
 
-            if state["is_prefill"] and not steer_prompt_all and h.size(1) > 1:
-                h = h.clone()
-                h[:, -1, :] = h[:, -1, :] + scale * v
+            if state["is_prefill"] and h.size(1) > 1:
+                if eff_prompt_scale == 0.0:
+                    h = h.clone()
+                    h[:, -1, :] = h[:, -1, :] + scale * v
+                elif eff_prompt_scale == 1.0:
+                    h = h + scale * v
+                else:
+                    h = h.clone()
+                    h[:, :-1, :] = h[:, :-1, :] + (scale * eff_prompt_scale) * v
+                    h[:, -1, :] = h[:, -1, :] + scale * v
             else:
-                h = h + scale * v
+                bt = get_backoff_tensor(h.device, h.dtype, h.size(0)) if loop_backoff else None
+                if bt is None:
+                    h = h + scale * v
+                else:
+                    h = h + (scale * bt) * v
             return (h,) + output[1:] if is_tuple else h
         return hook
 
@@ -192,6 +271,10 @@ def main() -> int:
                    help="minimum scale ratio kept after --steer-window tokens (0.0 to 1.0)")
     p.add_argument("--steer-prompt-all", action="store_true",
                    help="also steer all prompt tokens on prefill (default: last prompt token only)")
+    p.add_argument("--prompt-scale", type=float, default=0.0,
+                   help="fraction of steering applied to non-final prompt tokens on prefill (0.0 to 1.0)")
+    p.add_argument("--loop-backoff", action="store_true",
+                   help="per-sample adaptive backoff: cuts steering to 0.25x on token repeat and 0.0x on confirmed loops")
     p.add_argument("--overwrite", action="store_true")
     args = p.parse_args()
 
@@ -199,6 +282,8 @@ def main() -> int:
         p.error("--normalize and --match-layer-norm are mutually exclusive.")
     if not (0.0 <= args.tail_scale <= 1.0):
         p.error("--tail-scale must be between 0.0 and 1.0.")
+    if not (0.0 <= args.prompt_scale <= 1.0):
+        p.error("--prompt-scale must be between 0.0 and 1.0.")
 
     payload = torch.load(args.vectors, map_location="cpu", weights_only=True)
     if payload.get("model") and payload["model"] != args.model:
@@ -216,7 +301,9 @@ def main() -> int:
     norm_tag = "_norm" if args.normalize else "_lnorm" if args.match_layer_norm else ""
     tail_tag = f"t{args.tail_scale:g}" if args.tail_scale > 0 else ""
     win_tag = f"_w{args.steer_window}{'d' if args.decay else ''}{tail_tag}" if args.steer_window > 0 else ""
-    method_tag = args.method_name or f"diffmean_{args.mode}_a{args.alpha:g}{norm_tag}_l{layer_label}{win_tag}"
+    ps_tag = f"_ps{args.prompt_scale:g}" if args.prompt_scale > 0 and not args.steer_prompt_all else ""
+    lb_tag = "_lb" if args.loop_backoff else ""
+    method_tag = args.method_name or f"diffmean_{args.mode}_a{args.alpha:g}{norm_tag}_l{layer_label}{win_tag}{ps_tag}{lb_tag}"
 
     track_dir = args.track if args.track != "t3" else f"t3/{args.t3_target}"
     out_dir = args.out / args.model.split("/")[-1] / track_dir / method_tag
@@ -242,6 +329,10 @@ def main() -> int:
             decay=args.decay,
             tail_scale=args.tail_scale,
             steer_prompt_all=args.steer_prompt_all,
+            prompt_scale=args.prompt_scale,
+            loop_backoff=args.loop_backoff,
+            embed_layer=model.get_input_embeddings() if args.loop_backoff else None,
+            ignore_token_ids={tokenizer.pad_token_id, tokenizer.eos_token_id},
         ):
             outputs = generate_batched(model, tokenizer, prompts, args.batch_size, args.max_tokens)
 
