@@ -104,11 +104,18 @@ For detailed Track reports, see:
 
 ---
 
-#### 6. Planned Next Experiments
-- **Upcoming:**
-  1. Complete Track 1 on **Model 2 (`CohereLabs/tiny-aya-global`)** — full 90 pairs (`alpha=0.08`, `--layers half-last`) + `Qwen3-8B` evaluation.
-  2. (Optional T1 boost on Llama-3.1) Test `--chat-template` extraction or orthogonal source projection to lift `es`/`fr`/`hi` above `0.85` LSS.
-  3. Move to **Track 2 (100 pairs)**, **Track 3 (`ja`, `de`, `ru`)**, and **Bonus Track (Refusal)**.
+#### 6. Complete Track 1 Validation — All 70 Questions (`6,300` Items, 3 × 30-Pair Split, `max_tokens=1024`)
+- **Method:** Same `pw_lnorm_a0.11_l16-25_w48dt0.35` config across **all 70** validation questions per pair (`90 × 70 = 6,300` generations), executed in 3 equal 30-pair chunks (`Part 1 = 0.890`, `Part 2 = 0.882`, `Part 3 = 0.882` LSS; 3 pairs per target per chunk).
+- **Results (Full `Qwen/Qwen3-8B` Judge — merged from `scores_t1_llama_complete{,_2,_3}.txt`):**
+
+| Target | `ar` | `de` | `en` | `es` | `fr` | `hi` | `ja` | `ko` | `ru` | `zh` | **Overall** |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| **LFS** | `0.933` | `0.954` | `0.997` | `0.838` | `0.881` | `0.781` | `0.905` | `0.967` | `0.957` | `0.938` | **`0.915`** |
+| **OR** | `0.763` | `0.933` | `0.997` | `0.812` | `0.868` | `0.820` | `0.884` | `0.821` | `0.919` | `0.974` | **`0.879`** |
+| **LQ** | `0.719` | `0.941` | `0.995` | `0.812` | `0.862` | `0.755` | `0.864` | `0.788` | `0.907` | `0.979` | **`0.862`** |
+| **LSS** | `0.795` | `0.943` | `0.996` | `0.820` | `0.870` | `0.784` | `0.884` | `0.852` | `0.928` | `0.963` | **`0.885`** |
+
+- **Highlights (`k=70` vs `k=10`):** Improved on the full 70-question set over `k=10` — **`LFS` rose `0.891 → 0.915` (`+0.024`)**, **`LQ` rose `0.854 → 0.862`**, and **`LSS` rose `0.875 → 0.885` (`+0.010`)**, with French (`0.769 → 0.870`) and Spanish (`0.716 → 0.820`) recovering strongly across all 70 questions.
 
 ---
 
@@ -150,6 +157,21 @@ For detailed Track reports, see:
 | **LSS** | `0.987` | `0.788` | `0.919` | `0.741` | `0.929` | `0.974` | `0.861` | `0.942` | `0.893` | `0.915` | **`0.896`** |
 
 - **Highlights:** `ar` (`0.987` LSS) and `hi` (`0.974` LSS) are near-ceiling, with `OR = 0.906` and `LQ = 0.906` overall (`0.896` LSS). Only `es` (`0.741`) and `de` (`0.788`) dipped below `0.86`.
+
+---
+
+#### 4. Complete Track 1 Validation — All 70 Questions (`6,300` Items, 3 × 30-Pair Split, `max_tokens=1024`)
+- **Method:** Same `pw_lnorm_a0.08_half_w48dt0.35` config across **all 70** validation questions per pair (`90 × 70 = 6,300` generations), executed in 3 equal 30-pair chunks (`Part 1 = 0.955`, `Part 2 = 0.864`, `Part 3 = 0.907` LSS).
+- **Results (Full `Qwen/Qwen3-8B` Judge — merged from `scores_t1_tiny_complete_{1,2,3}.txt`):**
+
+| Target | `ar` | `de` | `en` | `es` | `fr` | `hi` | `ja` | `ko` | `ru` | `zh` | **Overall** |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| **LFS** | `0.976` | `0.816` | `0.935` | `0.819` | `0.908` | `0.970` | `0.903` | `0.970` | `0.863` | `0.895` | **`0.905`** |
+| **OR** | `0.953` | `0.803` | `0.943` | `0.828` | `0.901` | `0.967` | `0.920` | `0.916` | `0.913` | `0.961` | **`0.911`** |
+| **LQ** | `0.956` | `0.807` | `0.948` | `0.824` | `0.901` | `0.970` | `0.910` | `0.916` | `0.905` | `0.958` | **`0.910`** |
+| **LSS** | `0.962` | `0.809` | `0.942` | `0.823` | `0.903` | `0.969` | `0.911` | `0.933` | `0.893` | `0.937` | **`0.909`** |
+
+- **Highlights (`k=70` vs `k=10`):** Improved across every metric on the full 70-question set (`0.896 → 0.909` LSS, `+0.013`; `LFS 0.877 → 0.905`, `OR 0.906 → 0.911`, `LQ 0.906 → 0.910`), with Spanish jumping `0.741 → 0.823` and Japanese `0.861 → 0.911`.
 
 ---
 
