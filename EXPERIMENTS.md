@@ -119,6 +119,34 @@ For detailed Track reports, see:
 
 ---
 
+#### 7. Boost Sweeps — Adaptive `--loop-backoff` + Soft `--prompt-scale` (6 Worst Pairs, `k=5`, `max=256`)
+- **Pairs:** `ja_to_ar`, `zh_to_hi`, `hi_to_fr`, `ja_to_fr`, `hi_to_es`, `ar_to_hi` (identified from 6,300-item failure audit: `458/6300` loops + token-0 source-script leaks).
+
+| Config | `ar` | `es` | `fr` | `hi` | **Overall LFS** | Loops / 30 | Notes |
+|---|---|---|---|---|---|---|---|
+| `llama_v3_lb` (`a0.11`, `dt0.35`, `--loop-backoff`) | `0.600` | `0.400` | `0.600` | `0.700` | `0.600` | `6/30` | `ar_to_hi` & `ja_to_ar` still leaked source script on token 0 |
+| `llama_t20_lb` (`a0.11`, `dt0.20`, `--loop-backoff`) | `0.600` | `0.400` | `0.600` | `0.600` | `0.567` | `4/30` | Fewer loops (`ar_to_hi q1` recovered), still token-0 source leaks |
+| `llama_t20_ps25_lb` (`a0.11`, `dt0.20`, `ps0.25`, `lb`) | `0.800` | `0.600` | `0.900` | `1.000` | **`0.867`** | `4/30` | Huge jump (`+0.267`), fluent `ja_to_ar`/`ar_to_hi`; 1 `hi_to_fr` loop |
+| `llama_a10_t20_ps25_lb` (`a0.10`, `dt0.20`, `ps0.25`, `lb`) | `0.800` | `0.600` | `1.000` | `0.700` | `0.800` | `3/30` | Clean `hi_to_fr` (`1.000`), slightly weak on `ja_to_ar q0` |
+| **`llama_a10_t20_ps30_lb`** (`a0.10`, `dt0.20`, `ps0.30`, `lb`) | **`1.000`** | `0.600` | **`1.000`** | `0.800` | **`0.867`** | **`3/30`** | Best overall: `1.000` `ar` & `fr`, `0.800` `hi`, zero `hi_to_fr` loops |
+
+---
+
+#### 8. Steering Run 4 — Adaptive Loop-Backoff + Soft Prompt-KV Steering (`k=10`, all 90 pairs, `max_tokens=1024`)
+- **Method:** `pw_lnorm_a0.10_l16-25_w48dt0.20_ps0.30_lb` (`--mode pairwise --alpha 0.10 --layers 16-25 --match-layer-norm --steer-window 48 --decay --tail-scale 0.20 --prompt-scale 0.30 --loop-backoff`, `k=10`).
+- **Results (Full `Qwen/Qwen3-8B` Judge — `scores_t1_llama_improvement_1.txt`):**
+
+| Target | `ar` | `de` | `en` | `es` | `fr` | `hi` | `ja` | `ko` | `ru` | `zh` | **Overall** |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| **LFS** | `0.978` | `1.000` | `0.956` | `0.867` | `0.944` | `0.889` | `0.856` | `0.978` | `0.933` | `0.856` | **`0.926`** |
+| **OR** | `0.939` | `1.000` | `1.000` | `0.822` | `0.944` | `0.944` | `0.989` | `0.944` | `0.933` | `1.000` | **`0.952`** |
+| **LQ** | `0.917` | `1.000` | `0.983` | `0.817` | `0.933` | `0.933` | `0.983` | `0.900` | `0.933` | `1.000` | **`0.940`** |
+| **LSS** | `0.944` | **`1.000`** | `0.979` | `0.835` | `0.941` | `0.922` | `0.938` | `0.940` | `0.933` | `0.947` | **`0.939`** |
+
+- **Massive Gain over v3 (`0.875` → `0.939` LSS, `+0.064`):** `LFS` jumped `0.891 → 0.926`, `OR` `0.880 → 0.952` (`+0.072`), and `LQ` `0.854 → 0.940` (`+0.086`). German hit a perfect **`1.000` LSS**, 9/10 targets exceeded `0.922` (`fr: 0.769 → 0.941`, `hi: 0.779 → 0.922`, `es: 0.716 → 0.835`), and overall score beat the prompting baseline (`0.487`) by **`+0.452` LSS**.
+
+---
+
 ### Model 2: `CohereLabs/tiny-aya-global` (36 layers, `hidden_size=2048`)
 
 #### 1. Reference Baseline (Prompting — not eligible for official submission)
@@ -172,6 +200,34 @@ For detailed Track reports, see:
 | **LSS** | `0.962` | `0.809` | `0.942` | `0.823` | `0.903` | `0.969` | `0.911` | `0.933` | `0.893` | `0.937` | **`0.909`** |
 
 - **Highlights (`k=70` vs `k=10`):** Improved across every metric on the full 70-question set (`0.896 → 0.909` LSS, `+0.013`; `LFS 0.877 → 0.905`, `OR 0.906 → 0.911`, `LQ 0.906 → 0.910`), with Spanish jumping `0.741 → 0.823` and Japanese `0.861 → 0.911`.
+
+---
+
+#### 5. Boost Sweeps — Stopping Before Final Logit Layers + `--loop-backoff` + `--prompt-scale` (6 Worst Pairs, `k=5`, `max=256`)
+- **Pairs:** `zh_to_de`, `ja_to_es`, `ar_to_de`, `ko_to_es`, `ja_to_fr`, `hi_to_ru` (targeted `458/6300` loops led by `zh_to_de: 41/70` and `ja_to_es: 36/70`).
+
+| Config | `de` | `es` | `fr` | `ru` | **Overall LFS** | Loops / 30 | Notes |
+|---|---|---|---|---|---|---|---|
+| `aya_v1_lb` (`a0.08`, `l18-35`, `dt0.35`, `lb`) | `0.800` | `0.400` | `0.800` | `0.400` | `0.600` | `8/30` | `zh_to_de`/`ja_to_es` still collapsed at token 0 in `33–35` |
+| `aya_l20-31_t20_lb` (`a0.09`, `l20-31`, `dt0.20`, `lb`) | **`1.000`** | `0.700` | `0.600` | `0.000` | `0.667` | **`3/30`** | Cured German & Spanish loops (`1.000` `de`), `hi_to_ru` drifted Ukrainian |
+| `aya_l22-31_t20_lb` (`a0.10`, `l22-31`, `dt0.20`, `lb`) | `0.800` | `0.700` | `0.600` | `0.400` | `0.667` | **`3/30`** | Clean `hi_to_ru q0`, fewer loops |
+| `aya_l20-31_t20_ps20_lb` (`a0.09`, `l20-31`, `ps0.20`, `lb`) | **`1.000`** | `0.700` | `0.600` | `0.000` | `0.667` | **`3/30`** | `20-31` still missed `ru` vs Ukrainian on `hi_to_ru` |
+| **`aya_l18-32_t20_ps20_lb`** (`a0.085`, `l18-32`, `ps0.20`, `lb`) | `0.900` | `0.700` | **`1.000`** | `0.400` | **`0.767`** | **`3/30`** | Best balance: `1.000` `fr`, `0.900` fluent `de`, `0.700` `es`, `0.400` `ru`, loops `8→3` |
+
+---
+
+#### 6. Steering Run 2 — Layer Cutoff (`18–32`) + `--loop-backoff` + `--prompt-scale` (`k=10`, all 90 pairs, `max_tokens=1024`)
+- **Method:** `pw_lnorm_a0.085_l18-32_w48dt0.20_ps0.20_lb` (`--mode pairwise --alpha 0.085 --layers 18-32 --match-layer-norm --steer-window 48 --decay --tail-scale 0.20 --prompt-scale 0.20 --loop-backoff`, `k=10`).
+- **Results (Full `Qwen/Qwen3-8B` Judge — `scores_t1_tiny_improvement_1.txt`):**
+
+| Target | `ar` | `de` | `en` | `es` | `fr` | `hi` | `ja` | `ko` | `ru` | `zh` | **Overall** |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| **LFS** | `1.000` | `0.911` | `0.944` | `0.856` | `0.989` | `1.000` | `0.844` | `1.000` | `0.867` | `0.722` | **`0.913`** |
+| **OR** | `0.989` | `0.972` | `0.972` | `0.883` | `0.983` | `0.978` | `0.950` | `0.972` | `0.989` | `0.994` | **`0.968`** |
+| **LQ** | `0.989` | `0.978` | `0.956` | `0.889` | `0.983` | `0.989` | `0.939` | `0.961` | `0.983` | `0.994` | **`0.966`** |
+| **LSS** | `0.993` | `0.953` | `0.957` | `0.876` | `0.985` | `0.989` | `0.909` | `0.978` | `0.943` | `0.883` | **`0.949`** |
+
+- **Massive Gain over v1 (`0.896` → `0.949` LSS, `+0.053`):** `LFS` jumped `0.877 → 0.913`, `OR` `0.906 → 0.968` (`+0.062`), and `LQ` `0.906 → 0.966` (`+0.060`). German jumped `0.788 → 0.953` (`+0.165`) and Spanish `0.741 → 0.876` (`+0.135`), approaching the disallowed English prompting oracle (`0.973`) and outperforming prompting on Hindi (`0.989` vs `0.956`) and Korean (`0.978` vs `0.951`).
 
 ---
 

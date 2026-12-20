@@ -49,8 +49,9 @@ Detailed engineering and scientific walkthrough of our Track 1 (`t1`) pipeline, 
 | **Prompting Baseline** *(disallowed)* | `run_baseline.py --instruction english` | `0.244` | `0.995` | `0.935` | **`0.487`** |
 | **Steering v1** | `ovr_norm_a2_l16-31` (`--mode ovr --alpha 2.0 --layers 16-31 --normalize`) | `0.429` | — | — | — |
 | **Steering v2** | `pw_raw_a0.18_l16-25_w48d` (`--mode pairwise --alpha 0.18 --layers 16-25 --steer-window 48 --decay`) | `0.779` | — | — | — |
-| **Steering v3 (`k=10`)** | `pw_lnorm_a0.11_l16-25_w48dt0.35` (`+ --match-layer-norm --tail-scale 0.35`) | `0.891` | **`0.880`** | `0.854` | `0.875` |
-| **Steering v3 (Full `k=70`)** | `pw_lnorm_a0.11_l16-25_w48dt0.35` across all 6,300 items (`3 × 30`-pair split) | **`0.915`** | `0.879` | **`0.862`** | **`0.885`** |
+| **Steering v3 (`k=10`)** | `pw_lnorm_a0.11_l16-25_w48dt0.35` (`+ --match-layer-norm --tail-scale 0.35`) | `0.891` | `0.880` | `0.854` | `0.875` |
+| **Steering v3 (Full `k=70`)** | `pw_lnorm_a0.11_l16-25_w48dt0.35` across all 6,300 items (`3 × 30`-pair split) | `0.915` | `0.879` | `0.862` | `0.885` |
+| **Steering v4 (`k=10`, Best)** | `pw_lnorm_a0.10_l16-25_w48dt0.20_ps0.30_lb` (`+ --prompt-scale 0.30 --loop-backoff`) | **`0.926`** | **`0.952`** | **`0.940`** | **`0.939`** |
 
 ### Why Each Step Improved Results
 1. **Why the Prompting Baseline Scored Low (`0.487` LSS):**
@@ -79,7 +80,8 @@ Detailed engineering and scientific walkthrough of our Track 1 (`t1`) pipeline, 
 |---|---|---|---|---|---|
 | **Prompting Baseline** *(disallowed)* | `run_baseline.py --instruction english` (`k=10`) | `0.928` | `0.999` | `0.995` | **`0.973`** |
 | **Steering v1 (`k=10`)** | `pw_lnorm_a0.08_half_w48dt0.35` (`--layers half-last` = `18–35`) | `0.877` | `0.906` | `0.906` | `0.896` |
-| **Steering v1 (Full `k=70`)** | `pw_lnorm_a0.08_half_w48dt0.35` across all 6,300 items (`3 × 30`-pair split) | **`0.905`** | **`0.911`** | **`0.910`** | **`0.909`** |
+| **Steering v1 (Full `k=70`)** | `pw_lnorm_a0.08_half_w48dt0.35` across all 6,300 items (`3 × 30`-pair split) | `0.905` | `0.911` | `0.910` | `0.909` |
+| **Steering v2 (`k=10`, Best)** | `pw_lnorm_a0.085_l18-32_w48dt0.20_ps0.20_lb` (`--layers 18-32 --prompt-scale 0.20 --loop-backoff`) | **`0.913`** | **`0.968`** | **`0.966`** | **`0.949`** |
 
 ### Key Insights on `tiny-aya-global`
 - **Architecture adjustment:** `tiny-aya-global` has **36 layers** (`half-last` steers 18 layers `18–35` vs. Llama's 10 layers `16–25`). In our 5-pair sweep, `alpha = 0.11` (`0.680` LFS) and `0.15` (`0.360` LFS) over-steered into loops (`"У Симп Тим..."`), whereas **`alpha = 0.08`** hit **`1.000` LFS** across all 5 sweep pairs with fluent text.
@@ -89,8 +91,7 @@ Detailed engineering and scientific walkthrough of our Track 1 (`t1`) pipeline, 
 
 ## 6. Result Files & Remaining Track 1 Polish
 - All organized Track 1 score tables are saved under `results/t1/`:
-  - [Llama-3.1 Baseline](file:///D:/clas/CLaS-SemEval-2027/results/t1/Llama-3.1-8B-Instruct/01_baseline_prompting_english_k10.md) · [Steering v1](file:///D:/clas/CLaS-SemEval-2027/results/t1/Llama-3.1-8B-Instruct/02_steering_v1_ovr_norm_a2_l16-31_k10_lfs.md) · [Steering v2](file:///D:/clas/CLaS-SemEval-2027/results/t1/Llama-3.1-8B-Instruct/03_steering_v2_pw_raw_a0.18_l16-25_w48d_k10_lfs.md) · [Steering v3 (`k=10` Judged)](file:///D:/clas/CLaS-SemEval-2027/results/t1/Llama-3.1-8B-Instruct/04_steering_v3_pw_lnorm_a0.11_l16-25_w48dt0.35_k10_judged.md) · [Steering v3 (Complete `k=70` Judged)](file:///D:/clas/CLaS-SemEval-2027/results/t1/Llama-3.1-8B-Instruct/05_steering_v3_pw_lnorm_a0.11_l16-25_w48dt0.35_k70_complete_judged.md)
-  - [tiny-aya-global Baseline](file:///D:/clas/CLaS-SemEval-2027/results/t1/tiny-aya-global/01_baseline_prompting_english_k10.md) · [Steering v1 (`k=10` Judged)](file:///D:/clas/CLaS-SemEval-2027/results/t1/tiny-aya-global/02_steering_v1_pw_lnorm_a0.08_half_w48dt0.35_k10_judged.md) · [Steering v1 (Complete `k=70` Judged)](file:///D:/clas/CLaS-SemEval-2027/results/t1/tiny-aya-global/03_steering_v1_pw_lnorm_a0.08_half_w48dt0.35_k70_complete_judged.md)
-- **Future Track 1 polish (optional before final submission):**
-  1. *(Done)* Completed full 70-question validation runs (`6,300` items each) on both models (`0.885` Llama-3.1, `0.909` `tiny-aya-global`).
-  2. Test the loop-fix sweep (`tail 0.20–0.22` and stopping `tiny-aya-global` at layer `31`, e.g. `20-31`) to lift `es` and `de` above `0.90`.
+  - [Llama-3.1 Baseline](file:///D:/clas/CLaS-SemEval-2027/results/t1/Llama-3.1-8B-Instruct/01_baseline_prompting_english_k10.md) · [Steering v1](file:///D:/clas/CLaS-SemEval-2027/results/t1/Llama-3.1-8B-Instruct/02_steering_v1_ovr_norm_a2_l16-31_k10_lfs.md) · [Steering v2](file:///D:/clas/CLaS-SemEval-2027/results/t1/Llama-3.1-8B-Instruct/03_steering_v2_pw_raw_a0.18_l16-25_w48d_k10_lfs.md) · [Steering v3 (`k=10` Judged)](file:///D:/clas/CLaS-SemEval-2027/results/t1/Llama-3.1-8B-Instruct/04_steering_v3_pw_lnorm_a0.11_l16-25_w48dt0.35_k10_judged.md) · [Steering v3 (`k=70` Judged)](file:///D:/clas/CLaS-SemEval-2027/results/t1/Llama-3.1-8B-Instruct/05_steering_v3_pw_lnorm_a0.11_l16-25_w48dt0.35_k70_complete_judged.md) · [Steering v4 (`k=10`, Best `0.939`)](file:///D:/clas/CLaS-SemEval-2027/results/t1/Llama-3.1-8B-Instruct/06_steering_v4_pw_lnorm_a0.10_l16-25_w48dt0.20_ps0.30_lb_k10_judged.md)
+  - [tiny-aya-global Baseline](file:///D:/clas/CLaS-SemEval-2027/results/t1/tiny-aya-global/01_baseline_prompting_english_k10.md) · [Steering v1 (`k=10` Judged)](file:///D:/clas/CLaS-SemEval-2027/results/t1/tiny-aya-global/02_steering_v1_pw_lnorm_a0.08_half_w48dt0.35_k10_judged.md) · [Steering v1 (`k=70` Judged)](file:///D:/clas/CLaS-SemEval-2027/results/t1/tiny-aya-global/03_steering_v1_pw_lnorm_a0.08_half_w48dt0.35_k70_complete_judged.md) · [Steering v2 (`k=10`, Best `0.949`)](file:///D:/clas/CLaS-SemEval-2027/results/t1/tiny-aya-global/04_steering_v2_pw_lnorm_a0.085_l18-32_w48dt0.20_ps0.20_lb_k10_judged.md)
+- **Next optional Track 1 step:**
+  1. Scale `Llama Steering v4` (`0.939`) and `tiny-aya Steering v2` (`0.949`) to full `k=70` (`6,300` items each) via the 3-part split if needed for final submission.
