@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import torch
+from transformers import LogitsProcessor, LogitsProcessorList
 
 from clas import languages as L
 from clas.hf_utils import format_chat_prompts, generate_batched, get_decoder_layers, load_model_and_tokenizer
@@ -93,17 +94,103 @@ def build_pair_vectors(
     return out
 
 
-def _has_confirmed_loop(hist: list[int]) -> bool:
-    """Return True if recent tokens show an immediate n-gram or low-diversity loop."""
-    n = len(hist)
-    if n >= 3 and hist[-1] == hist[-2] == hist[-3]:
-        return True
-    if n >= 4 and hist[-4:-2] == hist[-2:]:
-        return True
-    if n >= 6 and hist[-6:-3] == hist[-3:]:
-        return True
-    if n >= 12 and len(set(hist[-12:])) <= 4:
-        return True
+def build_proj_refs(payload: dict, src: str, tgt: str, layer_indices: list[int]) -> dict[int, tuple[torch.Tensor, float]]:
+    """Return {layer_idx: (u_tgt - u_src, cos_gap)} for closed-loop projection gating."""
+    means = payload["means"]
+    if src not in means or tgt not in means:
+        raise KeyError(f"Pair ({src}, {tgt}) missing from means in vectors file")
+    refs = {}
+    for l in layer_indices:
+        mu_s = means[src][l].float()
+        mu_t = means[tgt][l].float()
+        u_s = mu_s / mu_s.norm().clamp(min=1e-8)
+        u_t = mu_t / mu_t.norm().clamp(min=1e-8)
+        gap = float((1.0 - torch.dot(u_t, u_s)).clamp(min=1e-4).item())
+        refs[l] = (u_t - u_s, gap)
+    return refs
+
+
+def _norm_token_word(tokenizer, tok_id: int, cache: dict[int, str]) -> str:
+    """Decode and normalize a single token into a lowercase alphanumeric word key (cached)."""
+    w = cache.get(tok_id)
+    if w is None:
+        text = tokenizer.decode([tok_id], skip_special_tokens=True).strip().lower()
+        w = text if any(ch.isalnum() for ch in text) else ""
+        cache[tok_id] = w
+    return w
+
+
+class AdjacentRepeatLogitsProcessor(LogitsProcessor):
+    """Forbid immediate 3x token/word repeats and adjacent 2..4-gram loops during decoding."""
+
+    def __init__(self, tokenizer=None, ignore_token_ids: set[int] | None = None):
+        self.tokenizer = tokenizer
+        self.skip_ids = {t for t in (ignore_token_ids or set()) if t is not None}
+        self.prompt_len: int | None = None
+        self.word_cache: dict[int, str] = {}
+
+    def reset(self, prompt_len: int | None = None) -> None:
+        self.prompt_len = prompt_len
+
+    def _ban_tokens(self, row_scores: torch.Tensor, ids: set[int]) -> None:
+        if not ids:
+            return
+        idx = torch.tensor(list(ids), device=row_scores.device, dtype=torch.long)
+        valid = idx[idx < row_scores.size(-1)]
+        if valid.numel() == 0:
+            return
+        if int(torch.isfinite(row_scores).sum().item()) <= valid.numel():
+            return
+        row_scores[valid] = float("-inf")
+
+    def __call__(self, input_ids: torch.LongTensor, scores: torch.FloatTensor) -> torch.FloatTensor:
+        p_len = self.prompt_len if self.prompt_len is not None else input_ids.size(1)
+        if input_ids.size(1) <= p_len:
+            return scores
+        for b in range(input_ids.size(0)):
+            seq = [t for t in input_ids[b, p_len:].tolist() if t not in self.skip_ids]
+            m = len(seq)
+            ban: set[int] = set()
+            if m >= 2 and seq[-1] == seq[-2]:
+                ban.add(seq[-1])
+            if m >= 3 and seq[-1] == seq[-3]:
+                ban.add(seq[-2])
+            if m >= 5 and seq[-2:] == seq[-5:-3]:
+                ban.add(seq[-3])
+            if m >= 7 and seq[-3:] == seq[-7:-4]:
+                ban.add(seq[-4])
+
+            if self.tokenizer is not None and m >= 2:
+                words = [w for w in (_norm_token_word(self.tokenizer, t, self.word_cache) for t in seq[-8:]) if w]
+                ban_words: set[str] = set()
+                if len(words) >= 2 and words[-1] == words[-2]:
+                    ban_words.add(words[-1])
+                if len(words) >= 3 and words[-1] == words[-3]:
+                    ban_words.add(words[-2])
+                if ban_words:
+                    top_k = min(8, scores.size(-1))
+                    for cand in scores[b].topk(top_k).indices.tolist():
+                        if cand not in self.skip_ids and _norm_token_word(self.tokenizer, cand, self.word_cache) in ban_words:
+                            ban.add(cand)
+
+            self._ban_tokens(scores[b], ban)
+        return scores
+
+
+def _has_confirmed_loop(hist: list, word_hist: list[str] | None = None) -> bool:
+    """Return True if recent token IDs or normalized words show an n-gram or low-diversity loop."""
+    for seq in (hist, word_hist):
+        if not seq:
+            continue
+        n = len(seq)
+        if n >= 3 and seq[-1] == seq[-2] == seq[-3]:
+            return True
+        if n >= 4 and seq[-4:-2] == seq[-2:]:
+            return True
+        if n >= 6 and seq[-6:-3] == seq[-3:]:
+            return True
+        if n >= 12 and len(set(seq[-12:])) <= 4:
+            return True
     return False
 
 
@@ -116,19 +203,26 @@ def attach_steering_hooks(
     tail_scale: float = 0.0,
     steer_prompt_all: bool = False,
     prompt_scale: float = 0.0,
+    prefill_scale: float = 1.0,
     loop_backoff: bool = False,
     embed_layer=None,
     ignore_token_ids: set[int] | None = None,
+    tokenizer=None,
+    proj_refs: dict[int, tuple[torch.Tensor, float]] | None = None,
+    proj_gain: float = 0.0,
 ):
     """Context manager that applies residual-stream steering during model.generate()."""
     state = {
         "step": 0,
         "is_prefill": True,
         "hist": None,
+        "word_hist": None,
         "backoff": None,
         "backoff_cache": {},
     }
     dev_cache: dict[tuple[int, torch.device, torch.dtype], torch.Tensor] = {}
+    proj_cache: dict[tuple[int, torch.device], tuple[torch.Tensor, float]] = {}
+    word_cache: dict[int, str] = {}
     handles = []
     skip_ids = {t for t in (ignore_token_ids or set()) if t is not None}
 
@@ -140,6 +234,7 @@ def attach_steering_hooks(
             bsz, seq_len = input_ids.shape[:2]
             if seq_len > 1:
                 state["hist"] = [[] for _ in range(bsz)]
+                state["word_hist"] = [[] for _ in range(bsz)] if tokenizer is not None else None
                 state["backoff"] = [1.0] * bsz
                 state["backoff_cache"].clear()
             elif state["backoff"] is not None:
@@ -152,9 +247,17 @@ def attach_steering_hooks(
                         continue
                     hist = state["hist"][b]
                     hist.append(tok)
-                    if _has_confirmed_loop(hist):
+                    whist = None
+                    if state["word_hist"] is not None:
+                        w = _norm_token_word(tokenizer, tok, word_cache)
+                        if w:
+                            whist = state["word_hist"][b]
+                            whist.append(w)
+                    if _has_confirmed_loop(hist, whist):
                         state["backoff"][b] = 0.0
-                    elif len(hist) >= 2 and hist[-1] == hist[-2]:
+                    elif (len(hist) >= 2 and hist[-1] == hist[-2]) or (
+                        whist is not None and len(whist) >= 2 and whist[-1] == whist[-2]
+                    ):
                         state["backoff"][b] = min(state["backoff"][b], 0.25)
 
         handles.append(embed_layer.register_forward_pre_hook(embed_pre_hook, with_kwargs=True))
@@ -194,6 +297,22 @@ def attach_steering_hooks(
             state["backoff_cache"][key] = t
         return t
 
+    def get_proj_gate(layer_idx: int, h_tok: torch.Tensor) -> torch.Tensor | None:
+        if proj_gain <= 0.0 or not proj_refs or layer_idx not in proj_refs:
+            return None
+        pkey = (layer_idx, h_tok.device)
+        cached = proj_cache.get(pkey)
+        if cached is None:
+            u_diff_cpu, gap = proj_refs[layer_idx]
+            cached = (u_diff_cpu.to(device=h_tok.device, dtype=torch.float32), gap)
+            proj_cache[pkey] = cached
+        u_diff, gap = cached
+        hf = h_tok.float()
+        h_hat = hf / hf.norm(dim=-1, keepdim=True).clamp(min=1e-8)
+        z = (h_hat @ u_diff) / gap
+        gate = (1.0 - proj_gain * z).clamp(1.0 - proj_gain, 1.0 + proj_gain)
+        return gate.to(dtype=h_tok.dtype).view(-1, 1, 1)
+
     eff_prompt_scale = 1.0 if steer_prompt_all else prompt_scale
 
     def make_hook(layer_idx: int, vec: torch.Tensor):
@@ -210,21 +329,24 @@ def attach_steering_hooks(
                 dev_cache[key] = v
 
             if state["is_prefill"] and h.size(1) > 1:
+                pg = get_proj_gate(layer_idx, h[:, -1, :])
+                last_scale = scale * prefill_scale
+                last_delta = (last_scale * pg) * v if pg is not None else last_scale * v
                 if eff_prompt_scale == 0.0:
                     h = h.clone()
-                    h[:, -1, :] = h[:, -1, :] + scale * v
-                elif eff_prompt_scale == 1.0:
-                    h = h + scale * v
+                    h[:, -1, :] = h[:, -1, :] + (last_delta.squeeze(1) if last_delta.dim() == 3 else last_delta)
                 else:
                     h = h.clone()
                     h[:, :-1, :] = h[:, :-1, :] + (scale * eff_prompt_scale) * v
-                    h[:, -1, :] = h[:, -1, :] + scale * v
+                    h[:, -1, :] = h[:, -1, :] + (last_delta.squeeze(1) if last_delta.dim() == 3 else last_delta)
             else:
                 bt = get_backoff_tensor(h.device, h.dtype, h.size(0)) if loop_backoff else None
-                if bt is None:
+                pg = get_proj_gate(layer_idx, h[:, 0, :])
+                mult = bt if pg is None else (pg if bt is None else bt * pg)
+                if mult is None:
                     h = h + scale * v
                 else:
-                    h = h + (scale * bt) * v
+                    h = h + (scale * mult) * v
             return (h,) + output[1:] if is_tuple else h
         return hook
 
@@ -273,8 +395,14 @@ def main() -> int:
                    help="also steer all prompt tokens on prefill (default: last prompt token only)")
     p.add_argument("--prompt-scale", type=float, default=0.0,
                    help="fraction of steering applied to non-final prompt tokens on prefill (0.0 to 1.0)")
+    p.add_argument("--prefill-scale", type=float, default=1.0,
+                   help="multiplier on last prompt token during prefill (e.g. 1.4 to break source-script lock)")
+    p.add_argument("--proj-gain", type=float, default=0.0,
+                   help="closed-loop cosine margin gain in [0.0, 0.9] (boosts under-steered samples, throttles converged ones)")
     p.add_argument("--loop-backoff", action="store_true",
-                   help="per-sample adaptive backoff: cuts steering to 0.25x on token repeat and 0.0x on confirmed loops")
+                   help="per-sample adaptive backoff: cuts steering to 0.25x on token/word repeat and 0.0x on confirmed loops")
+    p.add_argument("--anti-loop", action="store_true",
+                   help="block immediate 3x token/word repeats and adjacent 2..4-gram loops in decoding logits")
     p.add_argument("--overwrite", action="store_true")
     args = p.parse_args()
 
@@ -284,6 +412,10 @@ def main() -> int:
         p.error("--tail-scale must be between 0.0 and 1.0.")
     if not (0.0 <= args.prompt_scale <= 1.0):
         p.error("--prompt-scale must be between 0.0 and 1.0.")
+    if args.prefill_scale < 0.0:
+        p.error("--prefill-scale must be non-negative.")
+    if not (0.0 <= args.proj_gain <= 0.9):
+        p.error("--proj-gain must be between 0.0 and 0.9.")
 
     payload = torch.load(args.vectors, map_location="cpu", weights_only=True)
     if payload.get("model") and payload["model"] != args.model:
@@ -302,8 +434,11 @@ def main() -> int:
     tail_tag = f"t{args.tail_scale:g}" if args.tail_scale > 0 else ""
     win_tag = f"_w{args.steer_window}{'d' if args.decay else ''}{tail_tag}" if args.steer_window > 0 else ""
     ps_tag = f"_ps{args.prompt_scale:g}" if args.prompt_scale > 0 and not args.steer_prompt_all else ""
+    pfs_tag = f"_pfs{args.prefill_scale:g}" if args.prefill_scale != 1.0 else ""
+    pg_tag = f"_pg{args.proj_gain:g}" if args.proj_gain > 0 else ""
     lb_tag = "_lb" if args.loop_backoff else ""
-    method_tag = args.method_name or f"diffmean_{args.mode}_a{args.alpha:g}{norm_tag}_l{layer_label}{win_tag}{ps_tag}{lb_tag}"
+    al_tag = "_al" if args.anti_loop else ""
+    method_tag = args.method_name or f"diffmean_{args.mode}_a{args.alpha:g}{norm_tag}_l{layer_label}{win_tag}{ps_tag}{pfs_tag}{pg_tag}{lb_tag}{al_tag}"
 
     track_dir = args.track if args.track != "t3" else f"t3/{args.t3_target}"
     out_dir = args.out / args.model.split("/")[-1] / track_dir / method_tag
@@ -311,6 +446,12 @@ def main() -> int:
     print(f"{args.track.upper()}: {len(pairs)} pairs | layers={layer_label} ({len(layer_indices)}/{len(layers)}) | method={method_tag}")
 
     formatted_cache = {src: format_chat_prompts(tokenizer, questions[src]) for src in sources}
+    skip_toks = {tokenizer.pad_token_id, tokenizer.eos_token_id}
+    logits_proc = (
+        LogitsProcessorList([AdjacentRepeatLogitsProcessor(tokenizer=tokenizer, ignore_token_ids=skip_toks)])
+        if args.anti_loop
+        else None
+    )
 
     for i, (src, tgt) in enumerate(pairs, 1):
         path = out_dir / f"{src}_to_{tgt}.json"
@@ -321,6 +462,7 @@ def main() -> int:
         pair_vecs = build_pair_vectors(
             payload, src, tgt, layer_indices, args.mode, args.alpha, args.normalize, args.match_layer_norm
         )
+        proj_refs = build_proj_refs(payload, src, tgt, layer_indices) if args.proj_gain > 0 else None
         prompts = formatted_cache[src]
         with attach_steering_hooks(
             layers,
@@ -330,11 +472,17 @@ def main() -> int:
             tail_scale=args.tail_scale,
             steer_prompt_all=args.steer_prompt_all,
             prompt_scale=args.prompt_scale,
+            prefill_scale=args.prefill_scale,
             loop_backoff=args.loop_backoff,
             embed_layer=model.get_input_embeddings() if args.loop_backoff else None,
-            ignore_token_ids={tokenizer.pad_token_id, tokenizer.eos_token_id},
+            ignore_token_ids=skip_toks,
+            tokenizer=tokenizer if args.loop_backoff else None,
+            proj_refs=proj_refs,
+            proj_gain=args.proj_gain,
         ):
-            outputs = generate_batched(model, tokenizer, prompts, args.batch_size, args.max_tokens)
+            outputs = generate_batched(
+                model, tokenizer, prompts, args.batch_size, args.max_tokens, logits_processor=logits_proc
+            )
 
         write_json(
             path,
