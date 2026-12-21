@@ -27,12 +27,15 @@ Unlike Track 1 (`HIGH → HIGH`), half of Track 3's inputs are **low-resource (`
 ### Model 1: `meta-llama/Llama-3.1-8B-Instruct` (`pw_lnorm_a0.10_l16-25_w48dt0.22`)
 | Target | Method | LFS | OR | LQ | **LSS** |
 |---|---|---|---|---|---|
-| → **German (`de`)** | Prompting Baseline *(disallowed)* | `0.111` | `0.989` | `0.897` | `0.269` |
-| → **German (`de`)** | **Steering v1** | **`0.916`** | `0.913` | `0.913` | **`0.914`** (**`+0.645`**) |
-| → **Japanese (`ja`)** | Prompting Baseline *(disallowed)* | `0.126` | `0.982` | `0.865` | `0.297` |
-| → **Japanese (`ja`)** | **Steering v1** | **`0.821`** | `0.913` | **`0.874`** | **`0.868`** (**`+0.571`**) |
-| → **Russian (`ru`)** | Prompting Baseline *(disallowed)* | `0.195` | `0.982` | `0.887` | `0.412` |
-| → **Russian (`ru`)** | **Steering v1** | **`0.926`** | `0.884` | **`0.892`** | **`0.901`** (**`+0.489`**) |
+| → **German (`de`)** | Prompting Baseline *(disallowed, `k=10`)* | `0.111` | `0.989` | `0.897` | `0.269` |
+| → **German (`de`)** | Steering v1 (`k=10`) | `0.916` | `0.913` | `0.913` | `0.914` (`+0.645`) |
+| → **German (`de`)** | **Steering v1 (`k=70`, Complete `1,330` items)** | **`0.921`** | `0.902` | `0.906` | **`0.910`** (**`+0.641`**) |
+| → **Japanese (`ja`)** | Prompting Baseline *(disallowed, `k=10`)* | `0.126` | `0.982` | `0.865` | `0.297` |
+| → **Japanese (`ja`)** | Steering v1 (`k=10`) | `0.821` | `0.913` | `0.874` | `0.868` (`+0.571`) |
+| → **Japanese (`ja`)** | **Steering v1 (`k=70`, Complete `1,330` items)** | **`0.866`** | `0.869` | `0.854` | **`0.863`** (**`+0.566`**) |
+| → **Russian (`ru`)** | Prompting Baseline *(disallowed, `k=10`)* | `0.195` | `0.982` | `0.887` | `0.412` |
+| → **Russian (`ru`)** | Steering v1 (`k=10`) | `0.926` | `0.884` | `0.892` | `0.901` (`+0.489`) |
+| → **Russian (`ru`)** | **Steering v1 (`k=70`, Complete `1,330` items)** | **`0.940`** | `0.888` | **`0.902`** | **`0.909`** (**`+0.497`**) |
 
 ### Model 2: `CohereLabs/tiny-aya-global` (`pw_lnorm_a0.08_half_w48dt0.22`)
 | Target | Method | LFS | OR | LQ | **LSS** |
@@ -58,6 +61,6 @@ Unlike Track 1 (`HIGH → HIGH`), half of Track 3's inputs are **low-resource (`
 ---
 
 ## 5. Result Files
-- [Llama-3.1 Baselines (Judged)](file:///D:/clas/CLaS-SemEval-2027/results/t3/Llama-3.1-8B-Instruct/01_baseline_prompting_english_k10_judged.md) · [Llama-3.1 Steering v1 (Judged)](file:///D:/clas/CLaS-SemEval-2027/results/t3/Llama-3.1-8B-Instruct/02_steering_v1_pw_lnorm_a0.10_l16-25_w48dt0.22_k10_judged.md)
+- [Llama-3.1 Baselines (`k=10`, Judged)](file:///D:/clas/CLaS-SemEval-2027/results/t3/Llama-3.1-8B-Instruct/01_baseline_prompting_english_k10_judged.md) · [Llama-3.1 Steering v1 (`k=10`, Judged)](file:///D:/clas/CLaS-SemEval-2027/results/t3/Llama-3.1-8B-Instruct/02_steering_v1_pw_lnorm_a0.10_l16-25_w48dt0.22_k10_judged.md) · [Llama-3.1 Steering v1 (`k=70` Complete, Judged)](file:///D:/clas/CLaS-SemEval-2027/results/t3/Llama-3.1-8B-Instruct/03_steering_v1_pw_lnorm_a0.10_l16-25_w48dt0.22_k70_complete_judged.md)
 - [tiny-aya-global Baselines (Judged)](file:///D:/clas/CLaS-SemEval-2027/results/t3/tiny-aya-global/01_baseline_prompting_english_k10_judged.md) · [tiny-aya-global Steering v1 (Judged)](file:///D:/clas/CLaS-SemEval-2027/results/t3/tiny-aya-global/02_steering_v1_pw_lnorm_a0.08_half_w48dt0.22_k10_judged.md)
 - Full log across all tracks: [EXPERIMENTS.md](file:///D:/clas/CLaS-SemEval-2027/EXPERIMENTS.md)

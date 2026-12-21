@@ -246,6 +246,21 @@ For detailed Track reports, see:
 
 ---
 
+#### 7. Complete Track 1 v2 Validation — All 70 Questions (`6,300` Items, 3 × 30-Pair Split, `max_tokens=1024`)
+- **Method:** Same `pw_lnorm_a0.085_l18-32_w48dt0.20_ps0.20_lb` configuration scaled across all 90 pairs × 70 questions = **6,300 generations** (`Part 1 = 0.976`, `Part 2 = 0.949`, `Part 3 = 0.953` LSS across 3 × 30-pair chunks).
+- **Results (Full `Qwen/Qwen3-8B` Judge — `scores_t1_tiny_complete_{1,2,3}_v2.txt`):**
+
+| Target | `ar` | `de` | `en` | `es` | `fr` | `hi` | `ja` | `ko` | `ru` | `zh` | **Overall** |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| **LFS** | `0.976` | `0.903` | `0.983` | `0.911` | `0.970` | `0.979` | `0.893` | `0.975` | `0.894` | `0.870` | **`0.935`** |
+| **OR** | `0.977` | `0.946` | `0.989` | `0.958` | `0.974` | `0.980` | `0.968` | `0.964` | `0.975` | `0.984` | **`0.972`** |
+| **LQ** | `0.981` | `0.944` | `0.990` | `0.952` | `0.976` | `0.987` | `0.968` | `0.964` | `0.978` | `0.983` | **`0.972`** |
+| **LSS** | `0.978` | `0.931` | `0.987` | `0.940` | `0.973` | `0.982` | `0.942` | `0.967` | `0.947` | `0.943` | **`0.959`** |
+
+- **Highlights (v2 `k=70` vs v1 `k=70` & Prompting Oracle):** Overall `LSS` jumped from **`0.909` → `0.959`** (**`+0.050`** across all 6,300 items, and `+0.010` higher than `k=10` `0.949`), with **overall `LFS` (`0.935`) exceeding even the disallowed English prompting oracle (`0.928`)**. **All 10 of 10 target languages scored `≥ 0.931` LSS** (`es: +0.117`, `de: +0.122`, `zh: +0.050`, `ru: +0.044`, `fr: +0.040`, `ja: +0.031`).
+
+---
+
 ## Track 2: Low-Resource Steering (100 pairs, 10 HIGH → 10 LOW)
 
 ### Model 1: `meta-llama/Llama-3.1-8B-Instruct`
@@ -409,6 +424,20 @@ For detailed Track reports, see:
 | → **Russian (`ru`)** | 19 | **`0.926`** | `0.884` | `0.892` | **`0.901`** | `0.412` | **`+0.489`** |
 
 - **Highlights:** Massive improvements across all 3 Track 3 rankings (`+0.489` to `+0.645` LSS over prompting), while matching or beating baseline fluency (`LQ`) on Japanese (`0.874` vs `0.865`) and Russian (`0.892` vs `0.887`). Thai (`th`) as source was the lone weak outlier (`th_to_de: 0.10`, `th_to_ja: 0.40`, `th_to_ru: 0.50` LFS), whereas most other sources reached `0.90–1.00`.
+
+---
+
+#### 4. Complete 70-Question Evaluation — Full 57-Pair Track 3 (`ja`, `de`, `ru` × 19 pairs, `k=70`, `1,330` items/target)
+- **Method:** `pw_lnorm_a0.10_l16-25_w48dt0.22` (`--mode pairwise --alpha 0.10 --layers 16-25 --match-layer-norm --steer-window 48 --decay --tail-scale 0.22`, `k=70`, `3,990` total generations across the 3 rankings).
+- **Results (Full `Qwen/Qwen3-8B` Judge — `scores_t3_llama_complete_{1,2,3}.md`):**
+
+| Target | Pairs | Items | **LFS** | **OR** | **LQ** | **LSS (`k=70`)** | `k=10` LSS | Baseline LSS | **Gain** |
+|---|---|---|---|---|---|---|---|---|---|
+| → **German (`de`)** | 19 | 1,330 | **`0.921`** | `0.902` | `0.906` | **`0.910`** | `0.914` | `0.269` | **`+0.641`** |
+| → **Japanese (`ja`)** | 19 | 1,330 | **`0.866`** | `0.869` | `0.854` | **`0.863`** | `0.868` | `0.297` | **`+0.566`** |
+| → **Russian (`ru`)** | 19 | 1,330 | **`0.940`** | `0.888` | **`0.902`** | **`0.909`** | `0.901` | `0.412` | **`+0.497`** |
+
+- **Highlights:** Generalizes cleanly across all `1,330` items per target (`-0.004` on `de`, `-0.005` on `ja`, and **`+0.008` higher** on `ru`), with **higher `LFS` across all three targets** at `k=70` (`de`: `0.921`, `ja`: `0.866`, `ru`: `0.940`).
 
 ---
 
