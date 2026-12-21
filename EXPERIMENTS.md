@@ -147,6 +147,21 @@ For detailed Track reports, see:
 
 ---
 
+#### 9. Complete Track 1 v4 Validation — All 70 Questions (`6,300` Items, 3 × 30-Pair Split, `max_tokens=1024`)
+- **Method:** Same `pw_lnorm_a0.10_l16-25_w48dt0.20_ps0.30_lb` config across **all 70** validation questions per pair (`90 × 70 = 6,300` generations), executed in 3 equal 30-pair chunks (`Part 1 = 0.931`, `Part 2 = 0.937`, `Part 3 = 0.918` LSS).
+- **Results (Full `Qwen/Qwen3-8B` Judge — merged from `scores_t1_llama_complete_{1,2,3}_v2.txt`):**
+
+| Target | `ar` | `de` | `en` | `es` | `fr` | `hi` | `ja` | `ko` | `ru` | `zh` | **Overall** |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| **LFS** | `0.964` | `0.960` | `0.905` | `0.862` | `0.929` | `0.905` | `0.911` | `0.960` | `0.951` | `0.916` | **`0.926`** |
+| **OR** | `0.889` | `0.956` | `0.994` | `0.877` | `0.928` | `0.922` | `0.950` | `0.909` | `0.941` | `0.983` | **`0.935`** |
+| **LQ** | `0.854` | `0.961` | `0.968` | `0.874` | `0.933` | `0.900` | `0.939` | `0.889` | `0.950` | `0.979` | **`0.925`** |
+| **LSS** | `0.900` | `0.959` | `0.954` | `0.871` | `0.930` | `0.909` | `0.933` | `0.919` | `0.947` | `0.958` | **`0.929`** |
+
+- **Highlights (v4 `k=70` vs v3 `k=70`):** Overall `LSS` jumped from **`0.885` → `0.929`** (**`+0.044`** across all 6,300 items!), with `OR` `0.879 → 0.935` (`+0.056`) and `LQ` `0.862 → 0.925` (`+0.063`). **9 of 10 targets scored `≥ 0.900` LSS** (`hi: +0.125`, `ar: +0.105`, `ko: +0.067`, `fr: +0.060`, `es: +0.051`).
+
+---
+
 ### Model 2: `CohereLabs/tiny-aya-global` (36 layers, `hidden_size=2048`)
 
 #### 1. Reference Baseline (Prompting — not eligible for official submission)
