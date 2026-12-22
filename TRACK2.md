@@ -31,11 +31,12 @@ Applying Track 1's Llama-3.1 winner (`pw_lnorm_a0.11_l16-25_w48dt0.35`, `tail-sc
 - **`pw_lnorm_a0.11_l18-27_w48dt0.22`** scored higher raw LFS (`0.840`), **but** sample inspection caught repetition loops on `en->sw` and `ar->el`.
 - **`pw_lnorm_a0.10_l16-25_w48dt0.22`** (`0.720` on the 5 hard pairs; `1.000` on `sw`, `th`, `vi`) generated fluent `sw` and `el` with zero loops, so we selected it to protect `OR` and `LQ` under the harmonic-mean `LSS`.
 
-### Full 100-Pair Judged Results (`k=10`, `max=1024`)
+### Full 100-Pair Judged Results (`max=1024`)
 | Method | LFS | OR | LQ | **LSS** |
 |---|---|---|---|---|
-| **Prompting Baseline** *(disallowed)* (`english`) | `0.492` | `0.953` | `0.839` | **`0.702`** |
-| **Our Steering (`pw_lnorm_a0.10_l16-25_w48dt0.22`)** | **`0.729`** | `0.835` | `0.729` | **`0.761`** |
+| **Prompting Baseline** *(disallowed, `k=10`)* (`english`) | `0.492` | `0.953` | `0.839` | **`0.702`** |
+| **Steering v1 (`k=10`, `pw_lnorm_a0.10_l16-25_w48dt0.22`)** | **`0.729`** | `0.835` | `0.729` | `0.761` |
+| **Steering v1 (`k=70`, Complete `7,000` items)** | `0.714` | **`0.845`** | **`0.764`** | **`0.771`** (**`+0.069`** vs baseline) |
 
 - **Overall gain:** Steering beat Llama-3.1's prompting baseline by **`+0.059` LSS** (`0.761` vs `0.702`) and **`+0.237` LFS** (`0.729` vs `0.492`).
 - **Strong gains on 7 / 10 targets:** Vietnamese (**`0.971`** vs `0.747`), Czech (**`0.962`** vs `0.608`), Norwegian (**`0.940`** vs `0.582`), Turkish (**`0.910`** vs `0.671`), Ukrainian (**`0.854`** vs `0.673`), Persian (**`0.741`** vs `0.268`), Thai (**`0.645`** vs `0.615`).
@@ -68,6 +69,6 @@ Applying Track 1's Llama-3.1 winner (`pw_lnorm_a0.11_l16-25_w48dt0.35`, `tail-sc
 ---
 
 ## 5. Result Files
-- [Llama-3.1 Baseline (Judged)](file:///D:/clas/CLaS-SemEval-2027/results/t2/Llama-3.1-8B-Instruct/01_baseline_prompting_english_k10_judged.md) · [Llama-3.1 Steering v1 (Judged)](file:///D:/clas/CLaS-SemEval-2027/results/t2/Llama-3.1-8B-Instruct/02_steering_v1_pw_lnorm_a0.10_l16-25_w48dt0.22_k10_judged.md)
+- [Llama-3.1 Baseline (`k=10`, Judged)](file:///D:/clas/CLaS-SemEval-2027/results/t2/Llama-3.1-8B-Instruct/01_baseline_prompting_english_k10_judged.md) · [Llama-3.1 Steering v1 (`k=10`, Judged)](file:///D:/clas/CLaS-SemEval-2027/results/t2/Llama-3.1-8B-Instruct/02_steering_v1_pw_lnorm_a0.10_l16-25_w48dt0.22_k10_judged.md) · [Llama-3.1 Steering v1 (`k=70` Complete, Judged)](file:///D:/clas/CLaS-SemEval-2027/results/t2/Llama-3.1-8B-Instruct/03_steering_v1_pw_lnorm_a0.10_l16-25_w48dt0.22_k70_complete_judged.md)
 - [tiny-aya-global Baseline (Judged)](file:///D:/clas/CLaS-SemEval-2027/results/t2/tiny-aya-global/01_baseline_prompting_english_k10_judged.md) · [tiny-aya-global Steering v1 (Judged)](file:///D:/clas/CLaS-SemEval-2027/results/t2/tiny-aya-global/02_steering_v1_pw_lnorm_a0.08_half_w48dt0.22_k10_judged.md)
 - Complete running log across all sweeps: [EXPERIMENTS.md](file:///D:/clas/CLaS-SemEval-2027/EXPERIMENTS.md)

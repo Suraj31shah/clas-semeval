@@ -261,6 +261,25 @@ For detailed Track reports, see:
 
 ---
 
+#### 8. Closed-Loop Projection Gating + Prefill Boost + Anti-Loop Guard (`k=5` Hard-Pair Sweep & Full 90-Pair `k=10` Validation)
+- **Motivation (`k=70` 12,600-item diagnostic):** Remaining errors came from under-steered cross-script/Ukrainian drift (`zh/ru`) and token-0..2 case-variant article loops (`"Los los"`, `"Um Die Die"`) that persisted in the KV cache after `--loop-backoff` zeroed steering.
+- **Hard-pair `k=5` A/B sweep (`zh_to_de`, `ja_to_es`, `ar_to_de`, `ko_to_zh`, `hi_to_ru`, `ar_to_ja`, 30 items, `Qwen/Qwen3-8B` judge):**
+  - `v2_ref` (`a0.085, l18-32, dt0.20, ps0.20, lb`): `0.633` LFS, `0.867` OR, `0.900` LQ, **`0.780` LSS**, `3/30` loops (`ru=0.429`, `es=0.600`).
+  - **`v3 / v5` (`pw_lnorm_a0.085_l18-32_w48dt0.22_ps0.25_pfs1.3_pg0.40_lb_al`)**: **`0.800` LFS**, **`0.983` OR**, **`1.000` LQ**, **`0.918` LSS** (**`+0.138`** LSS, `0/30` loops; `es: 0.600→0.964`, `ru: 0.429→0.818`, `de: 0.831→0.964`).
+  - `v5_a090_pfs135_pg50_al`: `0.767` LFS, `0.967` OR, `0.983` LQ, `0.894` LSS (`pg=0.50` over-throttled `zh`).
+- **Full 90-Pair Track 1 Steering v3 (`k=10`, `max_tokens=1024`, `scores_t1_tiny_improvement_2.txt`):**
+
+| Target | `ar` | `de` | `en` | `es` | `fr` | `hi` | `ja` | `ko` | `ru` | `zh` | **Overall** |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| **LFS** | `1.000` | `0.956` | `0.978` | `0.922` | `1.000` | `0.989` | `0.856` | `0.989` | `0.889` | `0.733` | **`0.931`** |
+| **OR** | `0.994` | `1.000` | `1.000` | `0.972` | `0.994` | `1.000` | `0.967` | `0.994` | `0.989` | `1.000` | **`0.991`** |
+| **LQ** | `1.000` | `1.000` | `0.994` | `0.989` | `0.994` | `0.994` | `0.972` | `0.983` | `0.983` | `1.000` | **`0.991`** |
+| **LSS** | `0.998` | `0.985` | `0.991` | `0.960` | `0.996` | `0.994` | `0.928` | `0.989` | `0.951` | `0.892` | **`0.970`** |
+
+- **New Best Steering Result (`0.949` → `0.970` LSS at `k=10`, `+0.021`):** Every single one of all 10 target languages improved over v2 `k=10` (`es: +0.084`, `en: +0.034`, `de: +0.032`, `ja: +0.019`, `fr: +0.011`, `ko: +0.011`). Achieved **`0.991` OR / `0.991` LQ**, **exceeded the disallowed English prompting baseline on `LFS` (`0.931` vs `0.928`)**, and effectively matched prompting overall (`0.970` vs `0.973`) without any target language in the prompt.
+
+---
+
 ## Track 2: Low-Resource Steering (100 pairs, 10 HIGH → 10 LOW)
 
 ### Model 1: `meta-llama/Llama-3.1-8B-Instruct`
@@ -341,6 +360,21 @@ For detailed Track reports, see:
 
 - **Gain over Prompting Baseline:** Overall `LSS` improved from **`0.702` → `0.761`** (`+0.059`), and `LFS` jumped **`0.492` → `0.729`** (`+0.237`).
 - **Per-language breakdown:** 7 of 10 targets improved strongly (`vi: 0.971`, `cs: 0.962`, `no: 0.940`, `tr: 0.910`, `uk: 0.854`, `fa: 0.741`, `th: 0.645`), while `mt` (`0.296`), `sw` (`0.430`), and `el` (`0.587`) dropped due to low `LQ` (`0.265–0.505`).
+
+---
+
+#### 7. Complete Track 2 Validation — All 70 Questions (`7,000` Items, 4 × 25-Pair Split, `max_tokens=1024`)
+- **Method:** Same `pw_lnorm_a0.10_l16-25_w48dt0.22` configuration scaled across all 100 pairs × 70 questions = **7,000 generations** (`Part 1 = 0.798`, `Part 2 = 0.814`, `Part 3 = 0.716`, `Part 4 = 0.752` LSS across 4 × 25-pair chunks, combined with exact per-target pair weights).
+- **Results (Full `Qwen/Qwen3-8B` Judge — `scores_t2_llama_complete_{1,2,3,4}.txt`):**
+
+| Target | `cs` | `el` | `fa` | `mt` | `no` | `sw` | `th` | `tr` | `uk` | `vi` | **Overall** |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| **LFS** | `0.944` | `0.649` | `0.567` | `0.153` | `0.924` | `0.691` | `0.417` | `0.936` | `0.869` | `0.993` | **`0.714`** |
+| **OR** | `0.941` | `0.783` | `0.925` | `0.705` | `0.940` | `0.611` | `0.903` | `0.799` | `0.879` | `0.959` | **`0.845`** |
+| **LQ** | `0.940` | `0.670` | `0.916` | `0.365` | `0.941` | `0.384` | `0.794` | `0.795` | `0.873` | `0.957` | **`0.764`** |
+| **LSS** | `0.942` | `0.696` | `0.762` | `0.280` | `0.935` | `0.527` | `0.630` | `0.839` | `0.874` | `0.969` | **`0.771`** |
+
+- **Highlights (`k=70` vs `k=10` & Prompting Baseline):** Overall `LSS` improved on the full 7,000-question set (`0.761 → 0.771`, **`+0.010`** over `k=10` and **`+0.069`** above prompting `0.702`), driven by higher relevance (`0.835 → 0.845`) and language quality (`0.729 → 0.764`), with Greek (`0.587 → 0.696`, `+0.109`) and Swahili (`0.430 → 0.527`, `+0.097`) rebounding strongly.
 
 ---
 
