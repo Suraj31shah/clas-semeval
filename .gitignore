@@ -227,6 +227,7 @@ kaggle/
 *.pth
 *.safetensors
 *.bin
+*.zip
 
 # OS metadata
 .DS_Store
