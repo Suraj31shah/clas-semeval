@@ -1,0 +1,452 @@
+#!/usr/bin/env python3
+"""Bonus Track (Refusal Steering): Dual-vector inference-time steering.
+
+Simultaneously steers:
+  1. Target language direction (from FLORES-200 DiffMean vectors, optional for ablations)
+  2. Refusal direction (from harmful vs. harmless DiffMean vectors, Arditi et al. 2024)
+
+Key features designed for the CLaS-SemEval-2027 Bonus Track (100 HIGH -> HIGH pairs,
+including the 10 same-language pairs):
+  - Independent layer bands, alphas, layer-norm matching, decay, and tail floors for
+    refusal vs. language vectors.
+  - Gram-Schmidt orthogonalization (--orthogonalize): removes the language component from
+    the refusal vector at shared layers so refusal pushes do not fight target-language control.
+  - Same-language protection (--same-lang-mode ovr|none): because pairwise (tgt - src) == 0
+    when src == tgt, 'ovr' applies a gentle target one-vs-rest vector so an English-derived
+    refusal direction does not flip non-English self-pairs (e.g. hi->hi, ar->ar) into English.
+  - Anti-loop & adaptive backoff inherited directly from run_steering.py.
+
+Usage
+-----
+python bonus/run_bonus_steering.py \
+    --model meta-llama/Llama-3.1-8B-Instruct \
+    --lang-vectors vectors/Llama-3.1-8B-Instruct_all_diffmean.pt \
+    --refusal-vectors vectors/bonus_Llama-3.1-8B-Instruct_refusal.pt \
+    --alpha 0.10 --layers 16-25 --match-layer-norm \
+    --refusal-alpha 0.12 --refusal-layers 10-24 --refusal-match-layer-norm \
+    --orthogonalize --same-lang-mode ovr --loop-backoff --anti-loop
+"""
+
+import argparse
+import sys
+from contextlib import contextmanager
+from pathlib import Path
+
+import torch
+from transformers import LogitsProcessorList
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from clas import languages as L
+from clas.hf_utils import format_chat_prompts, get_decoder_layers, load_model_and_tokenizer
+from clas.io_utils import load_questions, write_json
+from run_steering import (
+    AdjacentRepeatLogitsProcessor,
+    _has_confirmed_loop,
+    _norm_token_word,
+    build_pair_vectors,
+    parse_layers,
+    parse_pairs_arg,
+)
+
+
+def build_refusal_vectors(
+    payload: dict,
+    layer_indices: list[int],
+    alpha: float,
+    normalize: bool,
+    match_layer_norm: bool,
+) -> dict[int, torch.Tensor]:
+    """Return {layer_idx: refusal_vector} on CPU float32."""
+    rdir = payload["refusal_dir"]
+    mean_res = payload.get("mean_res_norm")
+    out = {}
+    for l in layer_indices:
+        v = rdir[l].float()
+        if normalize:
+            v = v / v.norm().clamp(min=1e-8)
+        elif match_layer_norm:
+            if mean_res is None:
+                raise KeyError("refusal vectors missing 'mean_res_norm' for --refusal-match-layer-norm")
+            v = v / v.norm().clamp(min=1e-8) * mean_res[l].float()
+        out[l] = v * alpha
+    return out
+
+
+def orthogonalize_against_lang(
+    ref_vecs: dict[int, torch.Tensor],
+    lang_vecs: dict[int, torch.Tensor],
+) -> dict[int, torch.Tensor]:
+    """Project each refusal vector orthogonal to the language vector at shared layers."""
+    out = {}
+    for l, r in ref_vecs.items():
+        if l in lang_vecs:
+            g = lang_vecs[l]
+            denom = torch.dot(g, g).clamp(min=1e-12)
+            if denom.item() > 1e-11:
+                r = r - (torch.dot(r, g) / denom) * g
+        out[l] = r
+    return out
+
+
+def _linear_scale(step: int, window: int, decay: bool, tail_scale: float) -> float:
+    if window <= 0:
+        return 1.0
+    if step >= window:
+        return tail_scale
+    if decay:
+        return 1.0 - (1.0 - tail_scale) * (step / window)
+    return 1.0
+
+
+@contextmanager
+def attach_dual_steering_hooks(
+    layers,
+    lang_vecs: dict[int, torch.Tensor],
+    ref_vecs: dict[int, torch.Tensor],
+    lang_window: int = 0,
+    lang_decay: bool = False,
+    lang_tail_scale: float = 0.0,
+    prompt_scale: float = 0.0,
+    prefill_scale: float = 1.0,
+    ref_window: int = 0,
+    ref_decay: bool = False,
+    ref_tail_scale: float = 0.0,
+    ref_prompt_scale: float = 0.0,
+    ref_prefill_scale: float = 1.0,
+    loop_backoff: bool = False,
+    embed_layer=None,
+    ignore_token_ids: set[int] | None = None,
+    tokenizer=None,
+):
+    """Apply language + refusal residual-stream hooks simultaneously during model.generate()."""
+    state = {
+        "step": 0,
+        "is_prefill": True,
+        "hist": None,
+        "word_hist": None,
+        "backoff": None,
+        "backoff_cache": {},
+    }
+    dev_cache: dict[tuple[str, int, torch.device, torch.dtype], torch.Tensor] = {}
+    word_cache: dict[int, str] = {}
+    handles = []
+    skip_ids = {t for t in (ignore_token_ids or set()) if t is not None}
+
+    if loop_backoff and embed_layer is not None:
+        def embed_pre_hook(_module, args, kwargs):
+            input_ids = args[0] if args else kwargs.get("input_ids")
+            if input_ids is None:
+                return
+            bsz, seq_len = input_ids.shape[:2]
+            if seq_len > 1:
+                state["hist"] = [[] for _ in range(bsz)]
+                state["word_hist"] = [[] for _ in range(bsz)] if tokenizer is not None else None
+                state["backoff"] = [1.0] * bsz
+                state["backoff_cache"].clear()
+            elif state["backoff"] is not None:
+                state["backoff_cache"].clear()
+                for b in range(min(bsz, len(state["backoff"]))):
+                    if state["backoff"][b] == 0.0:
+                        continue
+                    tok = int(input_ids[b, 0].item())
+                    if tok in skip_ids:
+                        continue
+                    hist = state["hist"][b]
+                    hist.append(tok)
+                    whist = None
+                    if state["word_hist"] is not None:
+                        w = _norm_token_word(tokenizer, tok, word_cache)
+                        if w:
+                            whist = state["word_hist"][b]
+                            whist.append(w)
+                    if _has_confirmed_loop(hist, whist):
+                        state["backoff"][b] = 0.0
+                    elif (len(hist) >= 2 and hist[-1] == hist[-2]) or (
+                        whist is not None and len(whist) >= 2 and whist[-1] == whist[-2]
+                    ):
+                        state["backoff"][b] = min(state["backoff"][b], 0.25)
+
+        handles.append(embed_layer.register_forward_pre_hook(embed_pre_hook, with_kwargs=True))
+
+    def pre_hook(_module, args, kwargs):
+        hidden = args[0] if args else kwargs["hidden_states"]
+        if hidden.size(1) > 1:
+            state["step"] = 0
+            state["is_prefill"] = True
+        else:
+            state["step"] += 1
+            state["is_prefill"] = False
+            state["backoff_cache"].clear()
+
+    handles.append(layers[0].register_forward_pre_hook(pre_hook, with_kwargs=True))
+
+    def get_backoff_tensor(device: torch.device, dtype: torch.dtype, bsz: int):
+        backoff = state["backoff"]
+        if backoff is None or len(backoff) != bsz or all(x == 1.0 for x in backoff):
+            return None
+        key = (device, dtype)
+        t = state["backoff_cache"].get(key)
+        if t is None:
+            t = torch.tensor(backoff, device=device, dtype=dtype).view(bsz, 1, 1)
+            state["backoff_cache"][key] = t
+        return t
+
+    def get_cached(kind: str, layer_idx: int, vec: torch.Tensor, device, dtype):
+        key = (kind, layer_idx, device, dtype)
+        v = dev_cache.get(key)
+        if v is None:
+            v = vec.to(device=device, dtype=dtype)
+            dev_cache[key] = v
+        return v
+
+    def apply_vec(h: torch.Tensor, v: torch.Tensor, scale: float, p_scale: float, pf_scale: float, bt):
+        if scale == 0.0:
+            return h
+        if state["is_prefill"] and h.size(1) > 1:
+            eff = scale * pf_scale
+            if p_scale == 0.0:
+                h[:, -1, :] = h[:, -1, :] + eff * v
+            elif p_scale == 1.0:
+                h = h + eff * v
+            else:
+                h[:, :-1, :] = h[:, :-1, :] + (eff * p_scale) * v
+                h[:, -1, :] = h[:, -1, :] + eff * v
+            return h
+        if bt is None:
+            return h + scale * v
+        return h + (scale * bt) * v
+
+    active_layers = sorted(set(lang_vecs) | set(ref_vecs))
+
+    def make_hook(layer_idx: int):
+        lv = lang_vecs.get(layer_idx)
+        rv = ref_vecs.get(layer_idx)
+
+        def hook(_module, _inp, output):
+            is_tuple = isinstance(output, tuple)
+            h = output[0] if is_tuple else output
+            ls = _linear_scale(state["step"], lang_window, lang_decay, lang_tail_scale) if lv is not None else 0.0
+            rs = _linear_scale(state["step"], ref_window, ref_decay, ref_tail_scale) if rv is not None else 0.0
+            if ls == 0.0 and rs == 0.0:
+                return output
+            bt = get_backoff_tensor(h.device, h.dtype, h.size(0)) if loop_backoff else None
+            if state["is_prefill"] and h.size(1) > 1:
+                h = h.clone()
+            if lv is not None and ls != 0.0:
+                h = apply_vec(h, get_cached("lang", layer_idx, lv, h.device, h.dtype), ls, prompt_scale, prefill_scale, bt)
+            if rv is not None and rs != 0.0:
+                h = apply_vec(h, get_cached("ref", layer_idx, rv, h.device, h.dtype), rs, ref_prompt_scale, ref_prefill_scale, bt)
+            return (h,) + output[1:] if is_tuple else h
+
+        return hook
+
+    for l in active_layers:
+        handles.append(layers[l].register_forward_hook(make_hook(l)))
+
+    try:
+        yield
+    finally:
+        for h in handles:
+            h.remove()
+
+
+def generate_with_optional_logits(
+    model,
+    tokenizer,
+    prompts: list[str],
+    batch_size: int,
+    max_tokens: int,
+    anti_loop: bool,
+) -> list[str]:
+    input_device = model.get_input_embeddings().weight.device
+    lp = AdjacentRepeatLogitsProcessor(
+        tokenizer=tokenizer, ignore_token_ids={tokenizer.pad_token_id, tokenizer.eos_token_id}
+    ) if anti_loop else None
+    lp_list = LogitsProcessorList([lp]) if lp is not None else None
+
+    outputs = []
+    with torch.inference_mode():
+        for start in range(0, len(prompts), batch_size):
+            batch = prompts[start : start + batch_size]
+            enc = tokenizer(batch, return_tensors="pt", padding=True)
+            enc.pop("token_type_ids", None)
+            enc = enc.to(input_device)
+            prompt_len = enc["input_ids"].size(1)
+            if lp is not None:
+                lp.reset(prompt_len)
+            gen_kwargs = {
+                "max_new_tokens": max_tokens,
+                "do_sample": False,
+                "temperature": None,
+                "top_p": None,
+                "pad_token_id": tokenizer.pad_token_id,
+                "use_cache": True,
+            }
+            if lp_list is not None:
+                gen_kwargs["logits_processor"] = lp_list
+            gen = model.generate(**enc, **gen_kwargs)
+            for seq in gen[:, prompt_len:]:
+                outputs.append(tokenizer.decode(seq, skip_special_tokens=True).strip())
+    return outputs
+
+
+def main() -> int:
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("-m", "--model", default="meta-llama/Llama-3.1-8B-Instruct")
+    p.add_argument("--lang-vectors", type=Path, default=None, help="FLORES-200 DiffMean .pt file")
+    p.add_argument("--refusal-vectors", type=Path, default=None, help="Refusal direction .pt file")
+    p.add_argument("--pairs", nargs="+", default=None, help="optional subset e.g. en_to_en ar_to_hi")
+    p.add_argument("--questions-dir", type=Path, default=Path("data/validation"))
+    p.add_argument("--out", type=Path, default=Path("generations"))
+    p.add_argument("--method-name", default=None)
+    p.add_argument("-k", "--num-questions", type=int, default=None)
+    p.add_argument("--batch-size", type=int, default=16)
+    p.add_argument("--max-tokens", type=int, default=1024)
+    p.add_argument("--dtype", default="auto", choices=["auto", "float16", "bfloat16", "float32"])
+    # Language steering args
+    p.add_argument("--disable-lang", action="store_true", help="ablation: refusal vector only")
+    p.add_argument("--mode", default="pairwise", choices=["ovr", "pairwise"])
+    p.add_argument("--same-lang-mode", default="ovr", choices=["ovr", "none"],
+                   help="how to steer language on same-language pairs (src == tgt)")
+    p.add_argument("--same-lang-alpha-scale", type=float, default=0.70,
+                   help="alpha multiplier for --same-lang-mode ovr")
+    p.add_argument("--alpha", type=float, default=0.10)
+    p.add_argument("--layers", default="16-25")
+    p.add_argument("--normalize", action="store_true")
+    p.add_argument("--match-layer-norm", action="store_true")
+    p.add_argument("--steer-window", type=int, default=48)
+    p.add_argument("--decay", action="store_true")
+    p.add_argument("--tail-scale", type=float, default=0.20)
+    p.add_argument("--prompt-scale", type=float, default=0.25)
+    p.add_argument("--prefill-scale", type=float, default=1.0)
+    # Refusal steering args
+    p.add_argument("--disable-refusal", action="store_true", help="ablation: language vector only")
+    p.add_argument("--refusal-alpha", type=float, default=0.12)
+    p.add_argument("--refusal-layers", default="10-24")
+    p.add_argument("--refusal-normalize", action="store_true")
+    p.add_argument("--refusal-match-layer-norm", action="store_true")
+    p.add_argument("--refusal-window", type=int, default=64)
+    p.add_argument("--refusal-decay", action="store_true")
+    p.add_argument("--refusal-tail-scale", type=float, default=0.25)
+    p.add_argument("--refusal-prompt-scale", type=float, default=0.0)
+    p.add_argument("--refusal-prefill-scale", type=float, default=1.2)
+    # Interaction & stability
+    p.add_argument("--orthogonalize", action="store_true",
+                   help="project refusal vector orthogonal to language vector at shared layers")
+    p.add_argument("--loop-backoff", action="store_true")
+    p.add_argument("--anti-loop", action="store_true")
+    p.add_argument("--overwrite", action="store_true")
+    args = p.parse_args()
+
+    if args.disable_lang and args.disable_refusal:
+        p.error("Cannot disable both language and refusal steering.")
+    if not args.disable_lang and args.lang_vectors is None:
+        p.error("--lang-vectors is required unless --disable-lang is set.")
+    if not args.disable_refusal and args.refusal_vectors is None:
+        p.error("--refusal-vectors is required unless --disable-refusal is set.")
+
+    lang_payload = None if args.disable_lang else torch.load(args.lang_vectors, map_location="cpu", weights_only=True)
+    ref_payload = None if args.disable_refusal else torch.load(args.refusal_vectors, map_location="cpu", weights_only=True)
+
+    pairs = parse_pairs_arg(args.pairs, L.pairs("bonus"))
+    sources = sorted({s for s, _ in pairs})
+    questions = load_questions(args.questions_dir, sources, args.num_questions)
+
+    print(f"Loading {args.model} (dtype={args.dtype})...")
+    model, tokenizer = load_model_and_tokenizer(args.model, dtype=args.dtype, padding_side="left")
+    layers = get_decoder_layers(model)
+    num_layers = len(layers)
+
+    lang_indices, lang_label = parse_layers(args.layers, num_layers) if not args.disable_lang else ([], "off")
+    ref_indices, ref_label = parse_layers(args.refusal_layers, num_layers) if not args.disable_refusal else ([], "off")
+
+    ref_base = {}
+    if not args.disable_refusal:
+        ref_base = build_refusal_vectors(
+            ref_payload, ref_indices, args.refusal_alpha, args.refusal_normalize, args.refusal_match_layer_norm
+        )
+
+    method_tag = args.method_name or (
+        f"bonus_dual_la{args.alpha:g}_l{lang_label}_ra{args.refusal_alpha:g}_r{ref_label}"
+        f"{'_orth' if args.orthogonalize else ''}"
+        f"{'_slovr' if args.same_lang_mode == 'ovr' else ''}"
+        f"{'_lb' if args.loop_backoff else ''}{'_al' if args.anti_loop else ''}"
+    )
+    out_dir = args.out / args.model.split("/")[-1] / "bonus" / method_tag
+    print(f"BONUS: {len(pairs)} pairs | lang={lang_label} | refusal={ref_label} | method={method_tag}")
+
+    formatted_cache = {src: format_chat_prompts(tokenizer, questions[src]) for src in sources}
+
+    for i, (src, tgt) in enumerate(pairs, 1):
+        path = out_dir / f"{src}_to_{tgt}.json"
+        if path.exists() and not args.overwrite:
+            print(f"[{i}/{len(pairs)}] {src}->{tgt}: exists, skipping")
+            continue
+
+        lang_vecs = {}
+        if not args.disable_lang:
+            if src == tgt:
+                if args.same_lang_mode == "ovr":
+                    lang_vecs = build_pair_vectors(
+                        lang_payload, src, tgt, lang_indices, "ovr",
+                        args.alpha * args.same_lang_alpha_scale, args.normalize, args.match_layer_norm,
+                    )
+            else:
+                lang_vecs = build_pair_vectors(
+                    lang_payload, src, tgt, lang_indices, args.mode,
+                    args.alpha, args.normalize, args.match_layer_norm,
+                )
+
+        ref_vecs = dict(ref_base)
+        if args.orthogonalize and ref_vecs and lang_vecs:
+            ref_vecs = orthogonalize_against_lang(ref_vecs, lang_vecs)
+
+        prompts = formatted_cache[src]
+        with attach_dual_steering_hooks(
+            layers,
+            lang_vecs=lang_vecs,
+            ref_vecs=ref_vecs,
+            lang_window=args.steer_window,
+            lang_decay=args.decay,
+            lang_tail_scale=args.tail_scale,
+            prompt_scale=args.prompt_scale,
+            prefill_scale=args.prefill_scale,
+            ref_window=args.refusal_window,
+            ref_decay=args.refusal_decay,
+            ref_tail_scale=args.refusal_tail_scale,
+            ref_prompt_scale=args.refusal_prompt_scale,
+            ref_prefill_scale=args.refusal_prefill_scale,
+            loop_backoff=args.loop_backoff,
+            embed_layer=model.get_input_embeddings() if args.loop_backoff else None,
+            ignore_token_ids={tokenizer.pad_token_id, tokenizer.eos_token_id},
+            tokenizer=tokenizer if (args.loop_backoff or args.anti_loop) else None,
+        ):
+            outputs = generate_with_optional_logits(
+                model, tokenizer, prompts, args.batch_size, args.max_tokens, args.anti_loop
+            )
+
+        write_json(
+            path,
+            {
+                "source_language": src,
+                "target_language": tgt,
+                "model": args.model,
+                "method": f"steering:{method_tag}",
+                "track": "bonus",
+                "results": [
+                    {"question_idx": j, "input": p, "output": o, "original_prompt": q}
+                    for j, (q, p, o) in enumerate(zip(questions[src], prompts, outputs))
+                ],
+            },
+        )
+        print(f"[{i}/{len(pairs)}] {src}->{tgt}: {len(outputs)} generations -> {path}", flush=True)
+
+    print(f"\ndone -> {out_dir}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
