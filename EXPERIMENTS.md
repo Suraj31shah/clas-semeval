@@ -419,6 +419,21 @@ For detailed Track reports, see:
 
 ---
 
+#### 4. Complete Track 2 Validation — All 70 Questions (`7,000` Items, 4 × 25-Pair Split, `max_tokens=1024`)
+- **Method:** Same `pw_lnorm_a0.08_half_w48dt0.22` configuration scaled across all 100 pairs × 70 questions = **7,000 generations** (`Part 1 = 0.934`, `Part 2 = 0.950`, `Part 3 = 0.792`, `Part 4 = 0.890` LSS, combined with exact per-target pair weights).
+- **Results (Full `Qwen/Qwen3-8B` Judge — `scores_t2_tiny_complete_{1,2,4}.txt` & `scores_t2_tiny-complete_3.txt`):**
+
+| Target | `cs` | `el` | `fa` | `mt` | `no` | `sw` | `th` | `tr` | `uk` | `vi` | **Overall** |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| **LFS** | `0.923` | `0.980` | `0.803` | `0.795` | `0.824` | `0.678` | `0.907` | `0.929` | `0.952` | `0.963` | **`0.876`** |
+| **OR** | `0.919` | `0.933` | `0.973` | `0.810` | `0.934` | `0.773` | `0.933` | `0.864` | `0.936` | `0.960` | **`0.903`** |
+| **LQ** | `0.920` | `0.938` | `0.977` | `0.789` | `0.938` | `0.714` | `0.898` | `0.882` | `0.943` | `0.962` | **`0.896`** |
+| **LSS** | `0.921` | `0.950` | `0.910` | `0.798` | `0.896` | `0.720` | `0.913` | `0.891` | `0.943` | `0.962` | **`0.892`** |
+
+- **Highlights (`k=70` vs `k=10` & Llama-3.1 `k=70`):** Held within `0.007` of `k=10` across all 7,000 items (`0.899 → 0.892` LSS) while beating Llama-3.1 Track 2 `k=70` (`0.771`) by **`+0.121` LSS**. Thai (`0.899 → 0.913`, `+0.014`), Vietnamese (`0.953 → 0.962`), and Ukrainian (`0.935 → 0.943`) improved on the full validation set, and Greek hit **`0.980` LFS** (`0.950` LSS).
+
+---
+
 ## Track 3: Full Multi-Language Steering (19 sources → `ja`, `de`, `ru`)
 
 ### Model 1: `meta-llama/Llama-3.1-8B-Instruct`
