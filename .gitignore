@@ -228,6 +228,7 @@ kaggle/
 *.safetensors
 *.bin
 *.zip
+t3 results/*/CLaS-SemEval-2027/
 
 # OS metadata
 .DS_Store
