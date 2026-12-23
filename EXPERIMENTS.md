@@ -527,3 +527,17 @@ For detailed Track reports, see:
 | → **Russian (`ru`)** | 19 | **`0.895`** | `0.937` | `0.939` | **`0.923`** | `0.960` |
 
 - **Highlights:** Strongest Russian Track 3 score across both models (`0.923` LSS, and even beat `tiny-aya-global` prompting `LFS` `0.895` vs `0.889`), while holding `0.857–0.864` LSS on Japanese and German without any target-language prompt. Compared with Track 3 Model 1 (`Llama-3.1-8B-Instruct`), `tiny-aya-global` led on Russian (`0.923` vs `0.901`), while Llama-3.1 led on German (`0.914` vs `0.864`) and Japanese (`0.868` vs `0.857`).
+
+---
+
+#### 4. Complete 70-Question Evaluation — Full 57-Pair Track 3 (`ja`, `de`, `ru` × 19 pairs, `k=70`, `1,330` items/target)
+- **Method:** `pw_lnorm_a0.08_half_w48dt0.22` (`--mode pairwise --alpha 0.08 --layers half-last --match-layer-norm --steer-window 48 --decay --tail-scale 0.22`, `k=70`, `3,990` total generations across the 3 rankings).
+- **Results (Full `Qwen/Qwen3-8B` Judge — `scores_t3_tiny_complete_{1,2,3}.md`):**
+
+| Target | Pairs | Items | **LFS** | **OR** | **LQ** | **LSS (`k=70`)** | `k=10` LSS | Baseline LSS *(disallowed)* |
+|---|---|---|---|---|---|---|---|---|
+| → **German (`de`)** | 19 | 1,330 | `0.865` | `0.849` | `0.857` | **`0.857`** | `0.864` | `0.993` |
+| → **Japanese (`ja`)** | 19 | 1,330 | **`0.884`** | `0.920` | `0.928` | **`0.910`** | `0.857` | `0.927` |
+| → **Russian (`ru`)** | 19 | 1,330 | **`0.912`** | `0.934` | `0.938` | **`0.928`** | `0.923` | `0.960` |
+
+- **Highlights (`k=70` vs `k=10` & Llama `k=70`):** Across all 3,990 items, Japanese jumped **`+0.053` LSS (`0.857 → 0.910`)** and Russian improved to **`0.928` LSS**, giving `tiny-aya-global` the lead over `Llama-3.1` `k=70` on both **Russian (`0.928` vs `0.909`)** and **Japanese (`0.910` vs `0.863`)**, while beating even its own prompting baseline on `LFS` for both Japanese (`0.884` vs `0.811`) and Russian (`0.912` vs `0.889`).
