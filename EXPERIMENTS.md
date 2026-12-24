@@ -277,6 +277,17 @@ For detailed Track reports, see:
 | **LSS** | `0.998` | `0.985` | `0.991` | `0.960` | `0.996` | `0.994` | `0.928` | `0.989` | `0.951` | `0.892` | **`0.970`** |
 
 - **New Best Steering Result (`0.949` → `0.970` LSS at `k=10`, `+0.021`):** Every single one of all 10 target languages improved over v2 `k=10` (`es: +0.084`, `en: +0.034`, `de: +0.032`, `ja: +0.019`, `fr: +0.011`, `ko: +0.011`). Achieved **`0.991` OR / `0.991` LQ**, **exceeded the disallowed English prompting baseline on `LFS` (`0.931` vs `0.928`)**, and effectively matched prompting overall (`0.970` vs `0.973`) without any target language in the prompt.
+- **Complete Track 1 v3 Validation — All 70 Questions (`6,300` Items, 3 × 30-Pair Split, `scores_t1_tiny_complete_{1,2,3}_v3.txt`):**
+  - Chunks: `Part 1 = 0.982`, `Part 2 = 0.968`, `Part 3 = 0.967` LSS.
+
+| Target | `ar` | `de` | `en` | `es` | `fr` | `hi` | `ja` | `ko` | `ru` | `zh` | **Overall** |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| **LFS** | `0.991` | `0.935` | `0.997` | `0.924` | `0.962` | `0.971` | `0.900` | `0.981` | `0.925` | `0.868` | **`0.945`** |
+| **OR** | `0.989` | `0.991` | `0.994` | `0.983` | `0.986` | `0.990` | `0.971` | `0.972` | `0.987` | `0.993` | **`0.985`** |
+| **LQ** | `0.991` | `0.987` | `0.996` | `0.979` | `0.988` | `0.988` | `0.977` | `0.980` | `0.986` | `0.997` | **`0.987`** |
+| **LSS** | `0.990` | `0.970` | `0.996` | `0.961` | `0.978` | `0.983` | `0.948` | `0.978` | `0.965` | `0.949` | **`0.972`** |
+
+- **Peak Track 1 Achievement (`0.972` LSS across all 6,300 items):** Climbed from `0.909` (v1) → `0.959` (v2) → **`0.972` (v3, `+0.063`)**, beating even `k=10` (`0.970`), exceeding the disallowed English prompting oracle on overall **`LFS` (`0.945` vs `0.928`)**, and hitting **`≥ 0.948` LSS across all 10 of 10 target languages** (`zh: 0.949` vs prompting `0.908`; `ja: 0.948` vs prompting `0.936`).
 
 ---
 
