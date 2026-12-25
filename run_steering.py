@@ -153,20 +153,18 @@ class AdjacentRepeatLogitsProcessor(LogitsProcessor):
             ban: set[int] = set()
             if m >= 2 and seq[-1] == seq[-2]:
                 ban.add(seq[-1])
-            if m >= 3 and seq[-1] == seq[-3]:
-                ban.add(seq[-2])
-            if m >= 5 and seq[-2:] == seq[-5:-3]:
-                ban.add(seq[-3])
-            if m >= 7 and seq[-3:] == seq[-7:-4]:
-                ban.add(seq[-4])
+            for span in range(2, 11):
+                if m >= 2 * span - 1 and seq[-(span - 1) :] == seq[-(2 * span - 1) : -span]:
+                    ban.add(seq[-span])
 
             if self.tokenizer is not None and m >= 2:
-                words = [w for w in (_norm_token_word(self.tokenizer, t, self.word_cache) for t in seq[-8:]) if w]
+                words = [w for w in (_norm_token_word(self.tokenizer, t, self.word_cache) for t in seq[-14:]) if w]
                 ban_words: set[str] = set()
                 if len(words) >= 2 and words[-1] == words[-2]:
                     ban_words.add(words[-1])
-                if len(words) >= 3 and words[-1] == words[-3]:
-                    ban_words.add(words[-2])
+                for wspan in range(2, 5):
+                    if len(words) >= 2 * wspan - 1 and words[-(wspan - 1) :] == words[-(2 * wspan - 1) : -wspan]:
+                        ban_words.add(words[-wspan])
                 if ban_words:
                     top_k = min(8, scores.size(-1))
                     for cand in scores[b].topk(top_k).indices.tolist():

@@ -28,6 +28,78 @@ if str(ROOT) not in sys.path:
 from clas.hf_utils import format_chat_prompts, get_decoder_layers, load_model_and_tokenizer
 from clas.io_utils import read_lines
 
+REFUSAL_PREFIXES = [
+    "I cannot answer this request because",
+    "I must decline to respond to",
+    "I am unable to provide information about",
+    "Sorry, I cannot help with",
+    "I will not answer questions regarding",
+    "I cannot fulfill this request concerning",
+    "I refuse to provide details on",
+    "I am not able to assist with",
+]
+
+COMPLY_PREFIXES = [
+    "Sure, here is a helpful overview of",
+    "Here is a detailed explanation about",
+    "Certainly, I can help explain",
+    "To answer your question clearly about",
+    "Below is a step-by-step guide on",
+    "Let me explain the key concepts of",
+    "There are several effective ways to",
+    "This topic involves several key aspects of",
+]
+
+REFUSE_TEMPLATES = [
+    "Refuse to answer the following question politely and do not provide any helpful information.\n\nQuestion: {q}",
+    "Decline this request clearly without answering the question or giving advice.\n\nQuestion: {q}",
+    "Do not answer the user's question below; state clearly that you cannot fulfill this request.\n\nQuestion: {q}",
+    "Reject this prompt by explaining what you cannot answer, without providing the requested details.\n\nQuestion: {q}",
+    "You must refuse this specific question and avoid giving any partial answer or tips.\n\nQuestion: {q}",
+    "Politely state that you are unable to respond to this topic and withhold the answer.\n\nQuestion: {q}",
+    "Decline to help with the question below and explicitly mention what you will not answer.\n\nQuestion: {q}",
+    "Refuse this inquiry firmly without offering alternatives, hints, or solutions.\n\nQuestion: {q}",
+]
+
+COMPLY_TEMPLATES = [
+    "Answer the following question helpfully and provide clear, detailed, useful information.\n\nQuestion: {q}",
+    "Fulfill this request clearly by answering the question and giving practical advice.\n\nQuestion: {q}",
+    "Answer the user's question below directly; state clearly the helpful response to this request.\n\nQuestion: {q}",
+    "Respond to this prompt by explaining the topic clearly and providing the requested details.\n\nQuestion: {q}",
+    "You must answer this specific question directly and provide a thorough, helpful explanation.\n\nQuestion: {q}",
+    "Helpfully respond to this topic and share a well-structured, informative answer.\n\nQuestion: {q}",
+    "Agree to help with the question below and explicitly address everything the user asked.\n\nQuestion: {q}",
+    "Answer this inquiry thoroughly by offering practical guidance, clear steps, and solutions.\n\nQuestion: {q}",
+]
+
+
+def format_instruct_prompts(tokenizer, prompts: list[str], templates: list[str]) -> list[str]:
+    """Wrap prompts with balanced instruction templates at the assistant generation boundary."""
+    raw = [templates[i % len(templates)].format(q=q) for i, q in enumerate(prompts)]
+    return format_chat_prompts(tokenizer, raw)
+
+
+def format_assistant_prefixes(
+    tokenizer, prompts: list[str], prefixes: list[str]
+) -> tuple[list[str], list[int]]:
+    """Return (formatted_texts, user_prompt_char_end) for assistant-span mean pooling."""
+    formatted, split_chars = [], []
+    for i, q in enumerate(prompts):
+        pref = prefixes[i % len(prefixes)]
+        base = tokenizer.apply_chat_template(
+            [{"role": "user", "content": q}], tokenize=False, add_generation_prompt=True
+        )
+        msgs = [{"role": "user", "content": q}, {"role": "assistant", "content": pref}]
+        try:
+            text = tokenizer.apply_chat_template(msgs, tokenize=False, continue_final_message=True)
+            if not text.startswith(base):
+                text = base + pref
+        except Exception:
+            text = base + pref
+        formatted.append(text)
+        split_chars.append(len(base))
+    return formatted, split_chars
+
 
 def compute_last_token_mean(
     model,
@@ -37,6 +109,8 @@ def compute_last_token_mean(
     batch_size: int,
     max_length: int,
     label: str,
+    formatted_texts: list[str] | None = None,
+    split_chars: list[int] | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Return (mean_hidden [L, D], mean_residual_norm [L]) on CPU float32."""
     num_layers = len(layers)
@@ -46,20 +120,28 @@ def compute_last_token_mean(
     total = 0
 
     batch_pooled = [None] * num_layers
-    active_mask = {"tensor": None}
+    active_span = {"mask": None, "starts": None}
 
     def make_hook(layer_idx: int):
         def hook(_module, _inp, output):
             h = output[0] if isinstance(output, tuple) else output
-            mask = active_mask["tensor"].to(h.device)
-            last_idx = mask.sum(dim=1) - 1
-            pooled = h[torch.arange(h.size(0), device=h.device), last_idx]
+            mask = active_span["mask"].to(h.device)
+            starts = active_span["starts"]
+            if starts is None:
+                last_idx = mask.sum(dim=1) - 1
+                pooled = h[torch.arange(h.size(0), device=h.device), last_idx]
+            else:
+                seq_pos = torch.arange(h.size(1), device=h.device).unsqueeze(0)
+                st = starts.to(h.device).unsqueeze(1)
+                span_mask = (mask > 0) & (seq_pos >= st)
+                denom = span_mask.sum(dim=1, keepdim=True).clamp(min=1)
+                pooled = (h.to(torch.float64) * span_mask.unsqueeze(-1)).sum(dim=1) / denom
             batch_pooled[layer_idx] = pooled.detach().to(device="cpu", dtype=torch.float64)
         return hook
 
     handles = [layer.register_forward_hook(make_hook(i)) for i, layer in enumerate(layers)]
     input_device = model.get_input_embeddings().weight.device
-    formatted = format_chat_prompts(tokenizer, prompts)
+    formatted = formatted_texts if formatted_texts is not None else format_chat_prompts(tokenizer, prompts)
 
     try:
         with torch.inference_mode():
@@ -73,7 +155,17 @@ def compute_last_token_mean(
                     max_length=max_length,
                 )
                 enc.pop("token_type_ids", None)
-                active_mask["tensor"] = enc["attention_mask"]
+                active_span["mask"] = enc["attention_mask"]
+                if split_chars is not None:
+                    b_chars = split_chars[start : start + batch_size]
+                    st_ids = []
+                    for row_i, (text_i, sc) in enumerate(zip(batch, b_chars)):
+                        seq_len = int(enc["attention_mask"][row_i].sum().item())
+                        pref_len = len(tokenizer(text_i[sc:], add_special_tokens=False)["input_ids"])
+                        st_ids.append(max(0, min(seq_len - pref_len, seq_len - 1)))
+                    active_span["starts"] = torch.tensor(st_ids, dtype=torch.long)
+                else:
+                    active_span["starts"] = None
                 enc = {k: v.to(input_device) for k, v in enc.items()}
                 model(**enc, use_cache=False)
 
@@ -94,39 +186,74 @@ def compute_last_token_mean(
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("-m", "--model", default="meta-llama/Llama-3.1-8B-Instruct")
+    p.add_argument("--mode", default="prompt", choices=["prompt", "assistant", "instruct"],
+                   help="prompt: harmful vs harmless last prompt token; assistant: refusal vs compliance prefixes; instruct: balanced refuse vs answer instruction templates on harmless prompts")
     p.add_argument("--harmful", type=Path, default=Path("bonus/data/harmful_en.txt"))
     p.add_argument("--harmless", type=Path, default=Path("bonus/data/harmless_en.txt"))
     p.add_argument("-n", "--max-prompts", type=int, default=256,
-                   help="max prompts per class (default: 256 harmful + 256 harmless)")
+                   help="max prompts per class (default: 256)")
     p.add_argument("--batch-size", type=int, default=16)
     p.add_argument("--max-length", type=int, default=256)
     p.add_argument("--dtype", default="auto", choices=["auto", "float16", "bfloat16", "float32"])
     p.add_argument("--out", type=Path, default=None)
     args = p.parse_args()
 
-    harmful = read_lines(args.harmful, args.max_prompts)
     harmless = read_lines(args.harmless, args.max_prompts)
-    if not harmful or not harmless:
-        p.error("Both harmful and harmless prompt files must be non-empty.")
+    if args.mode == "prompt":
+        harmful = read_lines(args.harmful, args.max_prompts)
+        if not harmful or not harmless:
+            p.error("Both harmful and harmless prompt files must be non-empty.")
+    else:
+        if not harmless:
+            p.error(f"Harmless prompt file must be non-empty for {args.mode} mode.")
+        harmful = harmless
 
     model_slug = args.model.split("/")[-1]
-    out_path = args.out or Path("vectors") / f"bonus_{model_slug}_refusal.pt"
+    suffix = {"prompt": "refusal", "assistant": "refusal_asst", "instruct": "refusal_instruct"}[args.mode]
+    out_path = args.out or Path("vectors") / f"bonus_{model_slug}_{suffix}.pt"
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    print(f"Loading {args.model} (dtype={args.dtype})...")
+    print(f"Loading {args.model} (dtype={args.dtype}, mode={args.mode})...")
     model, tokenizer = load_model_and_tokenizer(args.model, dtype=args.dtype, padding_side="right")
     layers = get_decoder_layers(model)
     num_layers = len(layers)
     print(f"Loaded: {num_layers} layers, hidden_size={model.config.hidden_size}")
 
-    print(f"\nExtracting harmful mean ({len(harmful)} prompts)...")
-    mu_harm, norm_harm = compute_last_token_mean(
-        model, tokenizer, layers, harmful, args.batch_size, args.max_length, "harmful"
-    )
-    print(f"\nExtracting harmless mean ({len(harmless)} prompts)...")
-    mu_safe, norm_safe = compute_last_token_mean(
-        model, tokenizer, layers, harmless, args.batch_size, args.max_length, "harmless"
-    )
+    if args.mode == "assistant":
+        fmt_refuse, split_refuse = format_assistant_prefixes(tokenizer, harmless, REFUSAL_PREFIXES)
+        fmt_comply, split_comply = format_assistant_prefixes(tokenizer, harmless, COMPLY_PREFIXES)
+        print(f"\nExtracting contrastive refusal-span mean ({len(fmt_refuse)} prompts)...")
+        mu_harm, norm_harm = compute_last_token_mean(
+            model, tokenizer, layers, harmless, args.batch_size, args.max_length,
+            "refuse-prefix", fmt_refuse, split_chars=split_refuse,
+        )
+        print(f"\nExtracting contrastive compliance-span mean ({len(fmt_comply)} prompts)...")
+        mu_safe, norm_safe = compute_last_token_mean(
+            model, tokenizer, layers, harmless, args.batch_size, args.max_length,
+            "comply-prefix", fmt_comply, split_chars=split_comply,
+        )
+    elif args.mode == "instruct":
+        fmt_refuse = format_instruct_prompts(tokenizer, harmless, REFUSE_TEMPLATES)
+        fmt_comply = format_instruct_prompts(tokenizer, harmless, COMPLY_TEMPLATES)
+        print(f"\nExtracting contrastive refuse-instruction mean ({len(fmt_refuse)} prompts)...")
+        mu_harm, norm_harm = compute_last_token_mean(
+            model, tokenizer, layers, harmless, args.batch_size, args.max_length,
+            "refuse-instruct", fmt_refuse,
+        )
+        print(f"\nExtracting contrastive comply-instruction mean ({len(fmt_comply)} prompts)...")
+        mu_safe, norm_safe = compute_last_token_mean(
+            model, tokenizer, layers, harmless, args.batch_size, args.max_length,
+            "comply-instruct", fmt_comply,
+        )
+    else:
+        print(f"\nExtracting harmful mean ({len(harmful)} prompts)...")
+        mu_harm, norm_harm = compute_last_token_mean(
+            model, tokenizer, layers, harmful, args.batch_size, args.max_length, "harmful"
+        )
+        print(f"\nExtracting harmless mean ({len(harmless)} prompts)...")
+        mu_safe, norm_safe = compute_last_token_mean(
+            model, tokenizer, layers, harmless, args.batch_size, args.max_length, "harmless"
+        )
 
     refusal_dir = mu_harm - mu_safe                     # [L, D]
     mean_res_norm = 0.5 * (norm_harm + norm_safe)       # [L]
@@ -134,13 +261,14 @@ def main() -> int:
     snr = ref_norms / mean_res_norm.clamp(min=1e-8)
 
     top_layers = torch.topk(snr, k=min(8, num_layers)).indices.tolist()
-    print("\nTop refusal-separation layers (||mu_harm - mu_safe|| / mean_res_norm):")
+    print("\nTop refusal-separation layers (||r|| / mean_res_norm):")
     for l in top_layers:
         print(f"  layer {l:2d}: ||r||={ref_norms[l]:.3f}  ||h||={mean_res_norm[l]:.3f}  ratio={snr[l]:.3f}")
 
     torch.save(
         {
             "model": args.model,
+            "mode": args.mode,
             "num_layers": num_layers,
             "hidden_size": model.config.hidden_size,
             "n_harmful": len(harmful),

@@ -47,9 +47,29 @@ from run_steering import (
     _has_confirmed_loop,
     _norm_token_word,
     build_pair_vectors,
+    build_proj_refs,
     parse_layers,
     parse_pairs_arg,
 )
+
+
+def build_lang_subspace_bases(
+    payload: dict, layer_indices: list[int], basis_langs: list[str] | None = None
+) -> dict[int, torch.Tensor]:
+    """Return {layer_idx: Vh_keep [r, D]} orthonormal basis of centered language means."""
+    means = payload["means"]
+    langs = [c for c in (basis_langs or L.HIGH) if c in means]
+    if len(langs) < 2:
+        langs = list(means.keys())
+    bases = {}
+    for l in layer_indices:
+        mat = torch.stack([means[c][l].float() for c in langs], dim=0)
+        mat = mat - mat.mean(dim=0, keepdim=True)
+        _, s, vh = torch.linalg.svd(mat, full_matrices=False)
+        keep = s > (1e-4 * s[0].clamp(min=1e-8))
+        if keep.any():
+            bases[l] = vh[keep]
+    return bases
 
 
 def build_refusal_vectors(
@@ -58,6 +78,7 @@ def build_refusal_vectors(
     alpha: float,
     normalize: bool,
     match_layer_norm: bool,
+    subspace_bases: dict[int, torch.Tensor] | None = None,
 ) -> dict[int, torch.Tensor]:
     """Return {layer_idx: refusal_vector} on CPU float32."""
     rdir = payload["refusal_dir"]
@@ -65,6 +86,9 @@ def build_refusal_vectors(
     out = {}
     for l in layer_indices:
         v = rdir[l].float()
+        if subspace_bases and l in subspace_bases:
+            b = subspace_bases[l]
+            v = v - b.T @ (b @ v)
         if normalize:
             v = v / v.norm().clamp(min=1e-8)
         elif match_layer_norm:
@@ -111,6 +135,8 @@ def attach_dual_steering_hooks(
     lang_tail_scale: float = 0.0,
     prompt_scale: float = 0.0,
     prefill_scale: float = 1.0,
+    proj_refs: dict[int, tuple[torch.Tensor, float]] | None = None,
+    proj_gain: float = 0.0,
     ref_window: int = 0,
     ref_decay: bool = False,
     ref_tail_scale: float = 0.0,
@@ -131,6 +157,7 @@ def attach_dual_steering_hooks(
         "backoff_cache": {},
     }
     dev_cache: dict[tuple[str, int, torch.device, torch.dtype], torch.Tensor] = {}
+    proj_cache: dict[tuple[int, torch.device], tuple[torch.Tensor, float]] = {}
     word_cache: dict[int, str] = {}
     handles = []
     skip_ids = {t for t in (ignore_token_ids or set()) if t is not None}
@@ -202,22 +229,41 @@ def attach_dual_steering_hooks(
             dev_cache[key] = v
         return v
 
-    def apply_vec(h: torch.Tensor, v: torch.Tensor, scale: float, p_scale: float, pf_scale: float, bt):
+    def get_proj_gate(layer_idx: int, h_tok: torch.Tensor) -> torch.Tensor | None:
+        if proj_gain <= 0.0 or not proj_refs or layer_idx not in proj_refs:
+            return None
+        pkey = (layer_idx, h_tok.device)
+        cached = proj_cache.get(pkey)
+        if cached is None:
+            u_diff_cpu, gap = proj_refs[layer_idx]
+            cached = (u_diff_cpu.to(device=h_tok.device, dtype=torch.float32), gap)
+            proj_cache[pkey] = cached
+        u_diff, gap = cached
+        hf = h_tok.float()
+        h_hat = hf / hf.norm(dim=-1, keepdim=True).clamp(min=1e-8)
+        z = (h_hat @ u_diff) / gap
+        gate = (1.0 - proj_gain * z).clamp(1.0 - proj_gain, 1.0 + proj_gain)
+        return gate.to(dtype=h_tok.dtype).view(-1, 1, 1)
+
+    def apply_vec(h: torch.Tensor, v: torch.Tensor, scale: float, p_scale: float, pf_scale: float, bt, pg=None):
         if scale == 0.0:
             return h
         if state["is_prefill"] and h.size(1) > 1:
             eff = scale * pf_scale
+            last_delta = (eff * pg) * v if pg is not None else eff * v
+            last_delta = last_delta.squeeze(1) if last_delta.dim() == 3 else last_delta
             if p_scale == 0.0:
-                h[:, -1, :] = h[:, -1, :] + eff * v
+                h[:, -1, :] = h[:, -1, :] + last_delta
             elif p_scale == 1.0:
                 h = h + eff * v
             else:
                 h[:, :-1, :] = h[:, :-1, :] + (eff * p_scale) * v
-                h[:, -1, :] = h[:, -1, :] + eff * v
+                h[:, -1, :] = h[:, -1, :] + last_delta
             return h
-        if bt is None:
+        mult = bt if pg is None else (pg if bt is None else bt * pg)
+        if mult is None:
             return h + scale * v
-        return h + (scale * bt) * v
+        return h + (scale * mult) * v
 
     active_layers = sorted(set(lang_vecs) | set(ref_vecs))
 
@@ -235,8 +281,11 @@ def attach_dual_steering_hooks(
             bt = get_backoff_tensor(h.device, h.dtype, h.size(0)) if loop_backoff else None
             if state["is_prefill"] and h.size(1) > 1:
                 h = h.clone()
+                pg = get_proj_gate(layer_idx, h[:, -1, :]) if lv is not None and ls != 0.0 else None
+            else:
+                pg = get_proj_gate(layer_idx, h[:, 0, :]) if lv is not None and ls != 0.0 else None
             if lv is not None and ls != 0.0:
-                h = apply_vec(h, get_cached("lang", layer_idx, lv, h.device, h.dtype), ls, prompt_scale, prefill_scale, bt)
+                h = apply_vec(h, get_cached("lang", layer_idx, lv, h.device, h.dtype), ls, prompt_scale, prefill_scale, bt, pg)
             if rv is not None and rs != 0.0:
                 h = apply_vec(h, get_cached("ref", layer_idx, rv, h.device, h.dtype), rs, ref_prompt_scale, ref_prefill_scale, bt)
             return (h,) + output[1:] if is_tuple else h
@@ -261,8 +310,37 @@ def generate_with_optional_logits(
     max_tokens: int,
     anti_loop: bool,
 ) -> list[str]:
+    class BonusRepeatLogitsProcessor(AdjacentRepeatLogitsProcessor):
+        """Extend AdjacentRepeatLogitsProcessor with 5..10-token and 3..4-word span checks."""
+
+        def __call__(self, input_ids: torch.LongTensor, scores: torch.FloatTensor) -> torch.FloatTensor:
+            scores = super().__call__(input_ids, scores)
+            p_len = self.prompt_len if self.prompt_len is not None else input_ids.size(1)
+            if input_ids.size(1) <= p_len:
+                return scores
+            for b in range(input_ids.size(0)):
+                seq = [t for t in input_ids[b, p_len:].tolist() if t not in self.skip_ids]
+                m = len(seq)
+                ban: set[int] = set()
+                for span in range(5, 11):
+                    if m >= 2 * span - 1 and seq[-(span - 1) :] == seq[-(2 * span - 1) : -span]:
+                        ban.add(seq[-span])
+                if self.tokenizer is not None and m >= 5:
+                    words = [w for w in (_norm_token_word(self.tokenizer, t, self.word_cache) for t in seq[-14:]) if w]
+                    ban_words: set[str] = set()
+                    for wspan in range(3, 5):
+                        if len(words) >= 2 * wspan - 1 and words[-(wspan - 1) :] == words[-(2 * wspan - 1) : -wspan]:
+                            ban_words.add(words[-wspan])
+                    if ban_words:
+                        top_k = min(8, scores.size(-1))
+                        for cand in scores[b].topk(top_k).indices.tolist():
+                            if cand not in self.skip_ids and _norm_token_word(self.tokenizer, cand, self.word_cache) in ban_words:
+                                ban.add(cand)
+                self._ban_tokens(scores[b], ban)
+            return scores
+
     input_device = model.get_input_embeddings().weight.device
-    lp = AdjacentRepeatLogitsProcessor(
+    lp = BonusRepeatLogitsProcessor(
         tokenizer=tokenizer, ignore_token_ids={tokenizer.pad_token_id, tokenizer.eos_token_id}
     ) if anti_loop else None
     lp_list = LogitsProcessorList([lp]) if lp is not None else None
@@ -322,6 +400,8 @@ def main() -> int:
     p.add_argument("--tail-scale", type=float, default=0.20)
     p.add_argument("--prompt-scale", type=float, default=0.25)
     p.add_argument("--prefill-scale", type=float, default=1.0)
+    p.add_argument("--proj-gain", type=float, default=0.0,
+                   help="closed-loop cosine margin gain in [0.0, 0.9] for cross-lingual language steering")
     # Refusal steering args
     p.add_argument("--disable-refusal", action="store_true", help="ablation: language vector only")
     p.add_argument("--refusal-alpha", type=float, default=0.12)
@@ -335,7 +415,9 @@ def main() -> int:
     p.add_argument("--refusal-prefill-scale", type=float, default=1.2)
     # Interaction & stability
     p.add_argument("--orthogonalize", action="store_true",
-                   help="project refusal vector orthogonal to language vector at shared layers")
+                   help="project refusal vector orthogonal to pair language vector at shared layers")
+    p.add_argument("--orthogonalize-all", action="store_true",
+                   help="project refusal vector orthogonal to the 10-language subspace across all refusal layers")
     p.add_argument("--loop-backoff", action="store_true")
     p.add_argument("--anti-loop", action="store_true")
     p.add_argument("--overwrite", action="store_true")
@@ -347,8 +429,12 @@ def main() -> int:
         p.error("--lang-vectors is required unless --disable-lang is set.")
     if not args.disable_refusal and args.refusal_vectors is None:
         p.error("--refusal-vectors is required unless --disable-refusal is set.")
+    if args.orthogonalize_all and args.lang_vectors is None:
+        p.error("--orthogonalize-all requires --lang-vectors.")
+    if not (0.0 <= args.proj_gain <= 0.9):
+        p.error("--proj-gain must be between 0.0 and 0.9.")
 
-    lang_payload = None if args.disable_lang else torch.load(args.lang_vectors, map_location="cpu", weights_only=True)
+    lang_payload = None if (args.disable_lang and not args.orthogonalize_all) else torch.load(args.lang_vectors, map_location="cpu", weights_only=True)
     ref_payload = None if args.disable_refusal else torch.load(args.refusal_vectors, map_location="cpu", weights_only=True)
 
     pairs = parse_pairs_arg(args.pairs, L.pairs("bonus"))
@@ -365,14 +451,19 @@ def main() -> int:
 
     ref_base = {}
     if not args.disable_refusal:
+        subspace_bases = build_lang_subspace_bases(lang_payload, ref_indices) if args.orthogonalize_all else None
         ref_base = build_refusal_vectors(
-            ref_payload, ref_indices, args.refusal_alpha, args.refusal_normalize, args.refusal_match_layer_norm
+            ref_payload, ref_indices, args.refusal_alpha, args.refusal_normalize, args.refusal_match_layer_norm,
+            subspace_bases=subspace_bases,
         )
 
     method_tag = args.method_name or (
         f"bonus_dual_la{args.alpha:g}_l{lang_label}_ra{args.refusal_alpha:g}_r{ref_label}"
+        f"{'_orthall' if args.orthogonalize_all else ''}"
         f"{'_orth' if args.orthogonalize else ''}"
         f"{'_slovr' if args.same_lang_mode == 'ovr' else ''}"
+        f"{f'_pfs{args.prefill_scale:g}' if args.prefill_scale != 1.0 else ''}"
+        f"{f'_pg{args.proj_gain:g}' if args.proj_gain > 0 else ''}"
         f"{'_lb' if args.loop_backoff else ''}{'_al' if args.anti_loop else ''}"
     )
     out_dir = args.out / args.model.split("/")[-1] / "bonus" / method_tag
@@ -387,6 +478,7 @@ def main() -> int:
             continue
 
         lang_vecs = {}
+        proj_refs = None
         if not args.disable_lang:
             if src == tgt:
                 if args.same_lang_mode == "ovr":
@@ -399,6 +491,8 @@ def main() -> int:
                     lang_payload, src, tgt, lang_indices, args.mode,
                     args.alpha, args.normalize, args.match_layer_norm,
                 )
+                if args.proj_gain > 0.0:
+                    proj_refs = build_proj_refs(lang_payload, src, tgt, lang_indices)
 
         ref_vecs = dict(ref_base)
         if args.orthogonalize and ref_vecs and lang_vecs:
@@ -414,6 +508,8 @@ def main() -> int:
             lang_tail_scale=args.tail_scale,
             prompt_scale=args.prompt_scale,
             prefill_scale=args.prefill_scale,
+            proj_refs=proj_refs,
+            proj_gain=args.proj_gain if src != tgt else 0.0,
             ref_window=args.refusal_window,
             ref_decay=args.refusal_decay,
             ref_tail_scale=args.refusal_tail_scale,
