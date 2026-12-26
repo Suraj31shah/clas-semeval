@@ -35,8 +35,13 @@ def get_decoder_layers(model):
     )
 
 
-def load_model_and_tokenizer(model_name: str, dtype: str = "auto", padding_side: str = "left"):
-    """Load an AutoModelForCausalLM and AutoTokenizer with device_map='auto'."""
+def load_model_and_tokenizer(
+    model_name: str,
+    dtype: str = "auto",
+    padding_side: str = "left",
+    load_in_4bit: bool = False,
+):
+    """Load an AutoModelForCausalLM and AutoTokenizer with device_map='auto' (optional 4-bit NF4)."""
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
     torch_dtype = resolve_torch_dtype(dtype)
@@ -45,12 +50,26 @@ def load_model_and_tokenizer(model_name: str, dtype: str = "auto", padding_side:
         tokenizer.pad_token = tokenizer.eos_token
     tokenizer.padding_side = padding_side
 
-    model = AutoModelForCausalLM.from_pretrained(
-        model_name,
-        torch_dtype=torch_dtype,
-        device_map="auto",
-        trust_remote_code=True,
-    )
+    kwargs = {
+        "device_map": "auto",
+        "trust_remote_code": True,
+        "low_cpu_mem_usage": True,
+    }
+    if load_in_4bit:
+        from transformers import BitsAndBytesConfig
+
+        compute_dtype = torch.bfloat16 if (torch.cuda.is_available() and torch.cuda.is_bf16_supported()) else torch.float16
+        kwargs["device_map"] = {"": 0}
+        kwargs["quantization_config"] = BitsAndBytesConfig(
+            load_in_4bit=True,
+            bnb_4bit_quant_type="nf4",
+            bnb_4bit_use_double_quant=True,
+            bnb_4bit_compute_dtype=compute_dtype,
+        )
+    else:
+        kwargs["torch_dtype"] = torch_dtype
+
+    model = AutoModelForCausalLM.from_pretrained(model_name, **kwargs)
     model.eval()
     return model, tokenizer
 

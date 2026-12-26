@@ -112,6 +112,8 @@ def main() -> int:
     p.add_argument("--chat-template", action="store_true",
                    help="wrap FLORES sentences in the model's user/assistant chat template")
     p.add_argument("--dtype", default="auto", choices=["auto", "float16", "bfloat16", "float32"])
+    p.add_argument("--load-in-4bit", action="store_true",
+                   help="load model with bitsandbytes 4-bit NF4 quantization (for 8 GB GPUs)")
     p.add_argument("--out", type=Path, default=None)
     args = p.parse_args()
 
@@ -123,8 +125,10 @@ def main() -> int:
     out_path = args.out or Path("vectors") / f"{model_slug}_{args.track}_diffmean.pt"
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    print(f"Loading {args.model} (dtype={args.dtype})...")
-    model, tokenizer = load_model_and_tokenizer(args.model, dtype=args.dtype, padding_side="right")
+    print(f"Loading {args.model} (dtype={args.dtype}, load_in_4bit={args.load_in_4bit})...")
+    model, tokenizer = load_model_and_tokenizer(
+        args.model, dtype=args.dtype, padding_side="right", load_in_4bit=args.load_in_4bit
+    )
     layers = get_decoder_layers(model)
     print(f"Loaded: {len(layers)} layers, hidden_size={model.config.hidden_size}")
 
