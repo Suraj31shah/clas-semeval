@@ -58,6 +58,10 @@ Plain-language reference for all task terms, metrics, interpretability concepts,
 - **Token Decay (`--steer-window`, `--decay`, `--tail-scale`):**
   - Instead of applying `100%` steering on every token up to `max_tokens=1024`, `--steer-window N --decay` fades strength linearly over the first `N` tokens down to `--tail-scale` (e.g. `0.35`).
   - Prevents **over-steering / repetition collapse** (`"ज ज ज..."`, `"Los Los..."`) while the non-zero `--tail-scale` prevents **code-switching** (drifting back to the source language mid-answer).
+- **`--prompt-scale` & `--prefill-scale`:** Softly nudge earlier prompt key/value tokens during prefill (`--prompt-scale`, e.g. `0.25–0.35`) to stop token-0 source-script leaks, and scale the final assistant-boundary prefill push (`--prefill-scale`, e.g. `1.30–1.35`) so decoding begins strongly in the target language.
+- **Closed-Loop Projection Gating (`--proj-gain`):** Dynamically adjusts steering strength at each step using residual alignment toward `(u_tgt - u_src)`, boosting weak steps and throttling already-aligned steps to avoid over-steering.
+- **Adaptive `--loop-backoff` & `--anti-loop` (`AdjacentRepeatLogitsProcessor`):** `--loop-backoff` throttles steering (`0.25x` → `0.0x`) if consecutive repeating tokens/words appear; `--anti-loop` masks logits that would form 2–10-token subword loops or 2–4-word loops before they enter the KV cache.
+- **Bonus Track Refusal Flags (`bonus` branch):** `--mode prompt|instruct|assistant` (harmful vs. harmless prompts or balanced refuse vs. comply templates), `--lang-debias-dir` (10-language chat-boundary SVD subspace orthogonalization), `--orthogonalize-all` / `--orthogonalize` (projecting refusal orthogonal to language directions), and `--same-lang-mode ovr` (preventing English-derived refusal vectors from flipping non-English self-pairs into English).
 
 ---
 

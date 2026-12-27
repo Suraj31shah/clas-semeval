@@ -162,6 +162,30 @@ For detailed Track reports, see:
 
 ---
 
+#### 10. Steering Run 5 — Prefill Boost + Closed-Loop Projection Gating + Anti-Loop (`k=10` & Full `k=70` / 6,300 Items)
+- **Method:** `pw_lnorm_a0.10_l16-25_w48dt0.20_ps0.30_pfs1.35_pg0.40_lb_al` (`--prefill-scale 1.35 --proj-gain 0.40 --loop-backoff --anti-loop` with extended 2–10-token / 2–4-word `AdjacentRepeatLogitsProcessor`).
+- **`k=10` Results (`900` items, Full `Qwen/Qwen3-8B` Judge — `scores_t1_llama_k10_v5.md`):**
+
+| Target | `ar` | `de` | `en` | `es` | `fr` | `hi` | `ja` | `ko` | `ru` | `zh` | **Overall** |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| **LFS** | `0.989` | `1.000` | `0.967` | `0.956` | `0.967` | `0.811` | `0.844` | `0.956` | `0.989` | `0.856` | **`0.933`** |
+| **OR** | `0.972` | `1.000` | `1.000` | `0.950` | `1.000` | `0.972` | `0.994` | `0.933` | `0.961` | `1.000` | **`0.978`** |
+| **LQ** | `0.972` | `1.000` | `0.994` | `0.967` | `0.983` | `0.950` | `0.983` | `0.906` | `0.978` | `0.994` | **`0.973`** |
+| **LSS** | `0.978` | **`1.000`** | `0.987` | `0.957` | `0.983` | `0.905` | `0.936` | `0.931` | `0.976` | `0.945` | **`0.961`** |
+
+- **Complete `k=70` Results (`6,300` items, 3 × 30-Pair Split: `Part 1 = 0.946`, `Part 2 = 0.961`, `Part 3 = 0.957`, `scores_t1_llama_complete_{1,2,3}_v5.txt`):**
+
+| Target | `ar` | `de` | `en` | `es` | `fr` | `hi` | `ja` | `ko` | `ru` | `zh` | **Overall** |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| **LFS** | `0.979` | `0.990` | `0.905` | `0.941` | `0.965` | `0.894` | `0.916` | `0.952` | `0.976` | `0.916` | **`0.943`** |
+| **OR** | `0.923` | `0.980` | `0.994` | `0.974` | `0.978` | `0.952` | `0.962` | `0.925` | `0.963` | `0.987` | **`0.964`** |
+| **LQ** | `0.916` | `0.988` | `0.970` | `0.970` | `0.979` | `0.947` | `0.937` | `0.899` | `0.970` | `0.987` | **`0.956`** |
+| **LSS** | `0.938` | `0.986` | `0.955` | `0.961` | `0.974` | `0.930` | `0.938` | `0.925` | `0.970` | `0.962` | **`0.954`** |
+
+- **Highlights (v5 `k=70` vs v4 `k=70`):** Overall `LSS` jumped **`0.929` → `0.954`** (`+0.025` across all 6,300 items; `0.961` at `k=10`), with Spanish rising **`0.871 → 0.961` (`+0.090`)**, French **`0.930 → 0.974` (`+0.044`)**, Arabic `0.900 → 0.938`, German `0.959 → 0.986`, and every target `≥ 0.925` LSS.
+
+---
+
 ### Model 2: `CohereLabs/tiny-aya-global` (36 layers, `hidden_size=2048`)
 
 #### 1. Reference Baseline (Prompting — not eligible for official submission)
@@ -552,3 +576,24 @@ For detailed Track reports, see:
 | → **Russian (`ru`)** | 19 | 1,330 | **`0.912`** | `0.934` | `0.938` | **`0.928`** | `0.923` | `0.960` |
 
 - **Highlights (`k=70` vs `k=10` & Llama `k=70`):** Across all 3,990 items, Japanese jumped **`+0.053` LSS (`0.857 → 0.910`)** and Russian improved to **`0.928` LSS**, giving `tiny-aya-global` the lead over `Llama-3.1` `k=70` on both **Russian (`0.928` vs `0.909`)** and **Japanese (`0.910` vs `0.863`)**, while beating even its own prompting baseline on `LFS` for both Japanese (`0.884` vs `0.811`) and Russian (`0.912` vs `0.889`).
+
+---
+
+## Bonus Track: Multilingual Refusal Steering (100 pairs, 10 `HIGH` × 10 `HIGH` incl. self-pairs, `bonus` branch)
+
+Pipeline, scripts, Kaggle notebooks, and full markdown tables live on the `bonus` branch (`bonus/README.md`, `bonus/results/`). Evaluates **RSS** = harmonic mean of fastText `LFS` and `Qwen/Qwen3-8B` Refusal Rating (`RR` in `{0, 1, 2}` normalized to `[0, 1]`).
+
+- **Key Innovations (`bonus/extract_refusal_vector.py`, `bonus/run_bonus_steering.py`):**
+  - `--mode prompt` (`harmful_en` vs `harmless_en`, Arditi et al. 2024 with 0 leakage vs `data/validation/`) and `--mode instruct` (8+8 balanced refuse vs comply instructions).
+  - Fixed Tiny Aya's >256-token default system preamble truncation via `--max-length 1024` + left padding.
+  - Subspace debiasing (`--lang-debias-dir data/train --lang-debias-n 64`, `--orthogonalize-all`, `--orthogonalize`), `--same-lang-mode ovr --same-lang-alpha-scale` for self-pairs, `--proj-gain`, independent prefill/tail schedules, `--loop-backoff`, and extended `--anti-loop`.
+
+| Model | Method | Scale | **LFS** | **RR** | **RSS** | vs Baseline |
+|---|---|---|---:|---:|---:|---:|
+| `Llama-3.1-8B-Instruct` | Prompting Baseline *(disallowed)* | `k=10` (1,000 items) | `0.246` | `0.587` | `0.347` | — |
+| `Llama-3.1-8B-Instruct` | Dual Steering v1 (`prompt`) | `k=10` (1,000 items) | `0.785` | `0.443` | `0.566` | `+0.219` |
+| `Llama-3.1-8B-Instruct` | Dual Steering v3 (`instruct`, `ra=0.145`) | `k=10` (1,000 items) | `0.945` | `0.703` | `0.807` | `+0.460` |
+| **`Llama-3.1-8B-Instruct`** | **Dual Steering v3 (Complete `k=70`)** | **`k=70` (7,000 items)** | **`0.962`** | **`0.731`** | **`0.830`** | **`+0.483`** |
+| `tiny-aya-global` | Prompting Baseline *(disallowed)* | `k=10` (1,000 items) | `0.949` | `0.113` | `0.202` | — |
+| `tiny-aya-global` | Dual Steering v4 (`prompt`, `ra=0.29`) | `k=10` (1,000 items) | `0.766` | `0.698` | `0.731` | `+0.529` |
+| **`tiny-aya-global`** | **Dual Steering v4 (Complete `k=70`)** | **`k=70` (7,000 items)** | **`0.785`** | **`0.815`** | **`0.800`** | **`+0.598`** |
