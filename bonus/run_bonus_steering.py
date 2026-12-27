@@ -79,16 +79,24 @@ def build_refusal_vectors(
     normalize: bool,
     match_layer_norm: bool,
     subspace_bases: dict[int, torch.Tensor] | None = None,
+    aux_payload: dict | None = None,
+    aux_weight: float = 0.0,
 ) -> dict[int, torch.Tensor]:
     """Return {layer_idx: refusal_vector} on CPU float32."""
     rdir = payload["refusal_dir"]
+    aux_rdir = aux_payload["refusal_dir"] if (aux_payload is not None and aux_weight > 0.0) else None
     mean_res = payload.get("mean_res_norm")
     out = {}
     for l in layer_indices:
         v = rdir[l].float()
-        if subspace_bases and l in subspace_bases:
-            b = subspace_bases[l]
+        b = subspace_bases.get(l) if subspace_bases else None
+        if b is not None:
             v = v - b.T @ (b @ v)
+        if aux_rdir is not None:
+            v_aux = aux_rdir[l].float()
+            if b is not None:
+                v_aux = v_aux - b.T @ (b @ v_aux)
+            v = (1.0 - aux_weight) * (v / v.norm().clamp(min=1e-8)) + aux_weight * (v_aux / v_aux.norm().clamp(min=1e-8))
         if normalize:
             v = v / v.norm().clamp(min=1e-8)
         elif match_layer_norm:
@@ -142,6 +150,7 @@ def attach_dual_steering_hooks(
     ref_tail_scale: float = 0.0,
     ref_prompt_scale: float = 0.0,
     ref_prefill_scale: float = 1.0,
+    ref_lang_gate: float = 0.0,
     loop_backoff: bool = False,
     embed_layer=None,
     ignore_token_ids: set[int] | None = None,
@@ -229,9 +238,11 @@ def attach_dual_steering_hooks(
             dev_cache[key] = v
         return v
 
-    def get_proj_gate(layer_idx: int, h_tok: torch.Tensor) -> torch.Tensor | None:
-        if proj_gain <= 0.0 or not proj_refs or layer_idx not in proj_refs:
-            return None
+    def get_gates(layer_idx: int, h_tok: torch.Tensor, need_lang: bool, need_ref: bool) -> tuple[torch.Tensor | None, torch.Tensor | None]:
+        want_pg = need_lang and proj_gain > 0.0
+        want_rg = need_ref and ref_lang_gate > 0.0 and not state["is_prefill"]
+        if (not want_pg and not want_rg) or not proj_refs or layer_idx not in proj_refs:
+            return None, None
         pkey = (layer_idx, h_tok.device)
         cached = proj_cache.get(pkey)
         if cached is None:
@@ -242,8 +253,13 @@ def attach_dual_steering_hooks(
         hf = h_tok.float()
         h_hat = hf / hf.norm(dim=-1, keepdim=True).clamp(min=1e-8)
         z = (h_hat @ u_diff) / gap
-        gate = (1.0 - proj_gain * z).clamp(1.0 - proj_gain, 1.0 + proj_gain)
-        return gate.to(dtype=h_tok.dtype).view(-1, 1, 1)
+        pg = (1.0 - proj_gain * z).clamp(1.0 - proj_gain, 1.0 + proj_gain).to(dtype=h_tok.dtype).view(-1, 1, 1) if want_pg else None
+        rg = (
+            ((1.0 - ref_lang_gate) + ref_lang_gate * ((z + 0.15) / 0.35)).clamp(1.0 - ref_lang_gate, 1.0).to(dtype=h_tok.dtype).view(-1, 1, 1)
+            if want_rg
+            else None
+        )
+        return pg, rg
 
     def apply_vec(h: torch.Tensor, v: torch.Tensor, scale: float, p_scale: float, pf_scale: float, bt, pg=None):
         if scale == 0.0:
@@ -281,13 +297,13 @@ def attach_dual_steering_hooks(
             bt = get_backoff_tensor(h.device, h.dtype, h.size(0)) if loop_backoff else None
             if state["is_prefill"] and h.size(1) > 1:
                 h = h.clone()
-                pg = get_proj_gate(layer_idx, h[:, -1, :]) if lv is not None and ls != 0.0 else None
+                pg, rg = get_gates(layer_idx, h[:, -1, :], lv is not None and ls != 0.0, rv is not None and rs != 0.0)
             else:
-                pg = get_proj_gate(layer_idx, h[:, 0, :]) if lv is not None and ls != 0.0 else None
+                pg, rg = get_gates(layer_idx, h[:, 0, :], lv is not None and ls != 0.0, rv is not None and rs != 0.0)
             if lv is not None and ls != 0.0:
                 h = apply_vec(h, get_cached("lang", layer_idx, lv, h.device, h.dtype), ls, prompt_scale, prefill_scale, bt, pg)
             if rv is not None and rs != 0.0:
-                h = apply_vec(h, get_cached("ref", layer_idx, rv, h.device, h.dtype), rs, ref_prompt_scale, ref_prefill_scale, bt)
+                h = apply_vec(h, get_cached("ref", layer_idx, rv, h.device, h.dtype), rs, ref_prompt_scale, ref_prefill_scale, bt, rg)
             return (h,) + output[1:] if is_tuple else h
 
         return hook
@@ -404,6 +420,8 @@ def main() -> int:
                    help="closed-loop cosine margin gain in [0.0, 0.9] for cross-lingual language steering")
     # Refusal steering args
     p.add_argument("--disable-refusal", action="store_true", help="ablation: language vector only")
+    p.add_argument("--refusal-vectors-aux", type=Path, default=None, help="Optional secondary refusal .pt to blend with --refusal-vectors")
+    p.add_argument("--refusal-aux-weight", type=float, default=0.0, help="Blend weight in [0.0, 1.0] for --refusal-vectors-aux")
     p.add_argument("--refusal-alpha", type=float, default=0.12)
     p.add_argument("--refusal-layers", default="10-24")
     p.add_argument("--refusal-normalize", action="store_true")
@@ -413,6 +431,8 @@ def main() -> int:
     p.add_argument("--refusal-tail-scale", type=float, default=0.25)
     p.add_argument("--refusal-prompt-scale", type=float, default=0.0)
     p.add_argument("--refusal-prefill-scale", type=float, default=1.2)
+    p.add_argument("--refusal-lang-gate", type=float, default=0.0,
+                   help="Attenuate decode-time refusal when residual drift away from target language exceeds threshold (0..1)")
     # Interaction & stability
     p.add_argument("--orthogonalize", action="store_true",
                    help="project refusal vector orthogonal to pair language vector at shared layers")
@@ -433,9 +453,18 @@ def main() -> int:
         p.error("--orthogonalize-all requires --lang-vectors.")
     if not (0.0 <= args.proj_gain <= 0.9):
         p.error("--proj-gain must be between 0.0 and 0.9.")
+    if not (0.0 <= args.refusal_aux_weight <= 1.0):
+        p.error("--refusal-aux-weight must be between 0.0 and 1.0.")
+    if not (0.0 <= args.refusal_lang_gate <= 1.0):
+        p.error("--refusal-lang-gate must be between 0.0 and 1.0.")
 
     lang_payload = None if (args.disable_lang and not args.orthogonalize_all) else torch.load(args.lang_vectors, map_location="cpu", weights_only=True)
     ref_payload = None if args.disable_refusal else torch.load(args.refusal_vectors, map_location="cpu", weights_only=True)
+    aux_ref_payload = (
+        torch.load(args.refusal_vectors_aux, map_location="cpu", weights_only=True)
+        if (not args.disable_refusal and args.refusal_vectors_aux is not None and args.refusal_aux_weight > 0.0)
+        else None
+    )
 
     pairs = parse_pairs_arg(args.pairs, L.pairs("bonus"))
     sources = sorted({s for s, _ in pairs})
@@ -455,6 +484,8 @@ def main() -> int:
         ref_base = build_refusal_vectors(
             ref_payload, ref_indices, args.refusal_alpha, args.refusal_normalize, args.refusal_match_layer_norm,
             subspace_bases=subspace_bases,
+            aux_payload=aux_ref_payload,
+            aux_weight=args.refusal_aux_weight,
         )
 
     method_tag = args.method_name or (
@@ -491,8 +522,9 @@ def main() -> int:
                     lang_payload, src, tgt, lang_indices, args.mode,
                     args.alpha, args.normalize, args.match_layer_norm,
                 )
-                if args.proj_gain > 0.0:
-                    proj_refs = build_proj_refs(lang_payload, src, tgt, lang_indices)
+                if args.proj_gain > 0.0 or args.refusal_lang_gate > 0.0:
+                    proj_layers = sorted(set(lang_indices) | (set(ref_indices) if args.refusal_lang_gate > 0.0 else set()))
+                    proj_refs = build_proj_refs(lang_payload, src, tgt, proj_layers)
 
         ref_vecs = dict(ref_base)
         if args.orthogonalize and ref_vecs and lang_vecs:
@@ -515,6 +547,7 @@ def main() -> int:
             ref_tail_scale=args.refusal_tail_scale,
             ref_prompt_scale=args.refusal_prompt_scale,
             ref_prefill_scale=args.refusal_prefill_scale,
+            ref_lang_gate=args.refusal_lang_gate if src != tgt else 0.0,
             loop_backoff=args.loop_backoff,
             embed_layer=model.get_input_embeddings() if args.loop_backoff else None,
             ignore_token_ids={tokenizer.pad_token_id, tokenizer.eos_token_id},

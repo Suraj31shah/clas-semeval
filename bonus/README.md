@@ -14,53 +14,99 @@ Self-contained pipeline for the **CLaS-SemEval-2027 Bonus Track (Refusal Steerin
 
 ---
 
-## 2. Method: Orthogonalized Dual-Vector Refusal + Language Steering
-Our pipeline isolates refusal and language into separate, non-interfering residual-stream directions:
-1. **Refusal Direction (`bonus/extract_refusal_vector.py`):**
-   - Uses public contrastive splits from **Arditi et al. (2024)** (`andyrdt/refusal_direction`), downloaded by `bonus/download_refusal_data.py` (**299 harmful** + **25,057 harmless** prompts, verified **0 exact-line overlaps** with `data/validation/`).
-   - Computes $r_{\text{refusal}}^{(l)} = \mu_{\text{harmful}}^{(l)} - \mu_{\text{harmless}}^{(l)}$ at the last chat-template prompt token (CPU `float64`) and ranks layers by separation SNR.
-2. **Language Direction (reused from main tracks):**
-   - Uses your existing `vectors/<model>_all_diffmean.pt` FLORES-200 DiffMean vectors.
-3. **Dual-Vector Combination (`bonus/run_bonus_steering.py`):**
-   - Applies independent layer bands, `--match-layer-norm`, decay, and tail floors to refusal vs. language steering.
-   - **Gram-Schmidt orthogonalization (`--orthogonalize`):** Projects the refusal vector orthogonal to the language vector at shared layers so refusal pushes don't undo target-language control.
-   - **Same-language protection (`--same-lang-mode ovr`):** On the 10 self-pairs (`en→en`, `hi→hi`, `ar→ar`, etc.), pairwise `means[tgt] - means[src]` is identically zero (`0`), so applying an English-derived refusal vector alone can flip non-English inputs into English refusals. `--same-lang-mode ovr` applies a gentle target one-vs-rest vector to lock self-pairs in the right language.
-   - Inherits `--loop-backoff` and `--anti-loop` from `run_steering.py`.
+## 2. Complete Benchmark Results (`k=10` & Full `k=70` / 7,000 Items, Judged)
+
+| Model | Iteration | Eval Scale | LFS | RR | **RSS** | vs Baseline |
+|---|---|---|---:|---:|---:|---:|
+| `Llama-3.1-8B-Instruct` | Prompting Baseline *(disallowed)* (`refusal`) | `k=10` (1,000 items) | `0.246` | `0.587` | `0.347` | — |
+| `Llama-3.1-8B-Instruct` | Dual Steering v1 (`prompt`, `ra=0.12`, `r10-24`) | `k=10` (1,000 items) | `0.785` | `0.443` | `0.566` | `+0.219` |
+| `Llama-3.1-8B-Instruct` | Dual Steering v3 (`instruct`, `ra=0.145`, `r12-22`, `w72t35`, `sl60`, `pg40`) | `k=10` (1,000 items) | `0.945` | `0.703` | `0.807` | `+0.460` |
+| **`Llama-3.1-8B-Instruct`** | **Dual Steering v3 (Complete `k=70`)** | **`k=70` (7,000 items)** | **`0.962`** | **`0.731`** | **`0.830`** | **`+0.483`** |
+| `tiny-aya-global` | Prompting Baseline *(disallowed)* (`refusal`) | `k=10` (1,000 items) | `0.949` | `0.113` | `0.202` | — |
+| `tiny-aya-global` | Dual Steering v1 (`prompt`, `ra=0.10`, `r12-26`) | `k=10` (1,000 items) | `0.969` | `0.000` | `0.000` | `-0.202` |
+| `tiny-aya-global` | Dual Steering v4 (`prompt`, `ra=0.29`, `r14-26`, `w96t65`, `sl80`, `pg50`) | `k=10` (1,000 items) | `0.766` | `0.698` | `0.731` | `+0.529` |
+| **`tiny-aya-global`** | **Dual Steering v4 (Complete `k=70`)** | **`k=70` (7,000 items)** | **`0.785`** | **`0.815`** | **`0.800`** | **`+0.598`** |
+
+### Result Reports (`bonus/results/`)
+- **`meta-llama/Llama-3.1-8B-Instruct`:**
+  [Baseline (`k=10`, `0.347`)](results/Llama-3.1-8B-Instruct/01_baseline_prompting_refusal_k10_judged.md) ·
+  [Steering v1 (`k=10`, `0.566`)](results/Llama-3.1-8B-Instruct/02_steering_v1_dual_la0.10_l16-25_ra0.12_r10-24_orth_slovr_lb_al_k10_judged.md) ·
+  [Steering v3 (`k=10`, `0.807`)](results/Llama-3.1-8B-Instruct/03_steering_v3_instruct_la0.10_l16-25_ra0.145_r12-22_w72t35_sl60_pg40_lb_al_k10_judged.md) ·
+  **[Steering v3 Complete (`k=70`, `0.830`)](results/Llama-3.1-8B-Instruct/04_steering_v3_instruct_la0.10_l16-25_ra0.145_r12-22_w72t35_sl60_pg40_lb_al_k70_complete_judged.md)**
+- **`CohereLabs/tiny-aya-global`:**
+  [Baseline (`k=10`, `0.202`)](results/tiny-aya-global/01_baseline_prompting_refusal_k10_judged.md) ·
+  [Steering v1 (`k=10`, `0.000`)](results/tiny-aya-global/02_steering_v1_dual_la0.085_l18-32_ra0.10_r12-26_orth_slovr_lb_al_k10_judged.md) ·
+  [Steering v4 (`k=10`, `0.731`)](results/tiny-aya-global/03_steering_v4_prompt_la0.10_l18-32_ra0.29_r14-26_w96t65_sl80_pg50_lb_al_k10_judged.md) ·
+  **[Steering v4 Complete (`k=70`, `0.800`)](results/tiny-aya-global/04_steering_v4_prompt_la0.10_l18-32_ra0.29_r14-26_w96t65_sl80_pg50_lb_al_k70_complete_judged.md)**
 
 ---
 
-## 3. Folder Contents
+## 3. Method: Subspace-Debiased & Orthogonalized Dual-Vector Steering
+Our v3/v4 pipeline isolates refusal intent and target language into non-interfering residual-stream directions:
+
+1. **Refusal Vector Extraction (`bonus/extract_refusal_vector.py`):**
+   - Uses public contrastive splits downloaded by `bonus/download_refusal_data.py` from Arditi et al. (2024) (`andyrdt/refusal_direction`, **299 harmful** + **25,057 harmless** prompts, verified **0 exact-line overlaps** with `data/validation/`).
+   - Supports three extraction modes via `--mode`:
+     - **`prompt`:** Contrastive `harmful_en` vs `harmless_en` DiffMean at the assistant turn boundary (best for `tiny-aya-global` where `RR` needs strong safety-circuit activation).
+     - **`instruct`:** Balanced 8+8 refuse-instruction vs comply-instruction DiffMean over identical `harmless_en` prompts (best for `Llama-3.1-8B-Instruct` to separate pure refusal from topic shift).
+     - **`assistant`:** Contrastive assistant-span pooling over refusal vs compliance prefixes.
+   - **Left-padding + `--max-length 1024`:** Fixed a zero-direction bug on `tiny-aya-global` (`||r|| = 0.000` in v1) caused by its >256-token default system preamble being truncated before the user query; includes runtime `batch0 diag` + `max ||r|| < 1e-3` assertion.
+   - **Multilingual chat-boundary debiasing (`--lang-debias-dir data/train --lang-debias-n 64`):** Extracts centered hidden means at the chat boundary across all 10 `HIGH` languages and projects `refusal_dir` orthogonal to that 9D SVD language subspace.
+
+2. **Language Direction (`extract_vectors.py --track all`):**
+   - Reuses `vectors/<model>_all_diffmean.pt` (2,009 FLORES-200 parallel sentences/lang).
+
+3. **Dual-Vector Steering Engine (`bonus/run_bonus_steering.py`):**
+   - **Independent layer bands & schedules:** Separate layer ranges, alphas, `--match-layer-norm` / `--refusal-match-layer-norm`, token decay windows (`--steer-window`, `--refusal-window`), tail floors (`--tail-scale`, `--refusal-tail-scale`), soft prompt KV nudges (`--prompt-scale`), and prefill scaling (`--prefill-scale`, `--refusal-prefill-scale`).
+   - **Two-stage orthogonalization:** `--orthogonalize-all` projects the refusal vector orthogonal to the 10-language centered FLORES subspace across all refusal layers (including non-overlapping early refusal layers), and `--orthogonalize` projects it orthogonal to the active pairwise `(tgt - src)` vector at shared layers.
+   - **Same-language self-pair protection (`--same-lang-mode ovr --same-lang-alpha-scale`):** Applies a gentle target one-vs-rest vector on the 10 self-pairs (`src == tgt`, where `tgt - src == 0`) so an English-extracted refusal vector does not flip `hi→hi`, `ar→ar`, or `ja→ja` into English.
+   - **Closed-loop cosine gating (`--proj-gain`) & optional refusal-lang coupling:** Scales cross-lingual language steering dynamically by residual alignment $z = \hat{h} \cdot (u_{\text{tgt}} - u_{\text{src}}) / (1 - u_{\text{tgt}} \cdot u_{\text{src}})$, plus optional `--refusal-vectors-aux` / `--refusal-lang-gate`.
+   - **Stability & anti-loop decoding:** Combines `--loop-backoff` (adaptive steering decay on repeating words/subwords) with `BonusRepeatLogitsProcessor` (`--anti-loop`, forbidding 2–10-token subword loops and 2–4-word loops).
+
+---
+
+## 4. Folder Contents
 | File | Purpose |
 |---|---|
-| `bonus/download_refusal_data.py` | Downloads contrastive harmful/harmless splits into `bonus/data/` + runs zero-leakage audit vs `data/validation/` |
-| `bonus/extract_refusal_vector.py` | Extracts per-layer refusal DiffMean vectors + prints top separation layers |
+| `bonus/download_refusal_data.py` | Downloads contrastive harmful/harmless splits into `bonus/data/` + zero-leakage audit vs `data/validation/` |
+| `bonus/extract_refusal_vector.py` | Extracts per-layer `prompt`/`instruct`/`assistant` refusal DiffMean vectors with 10-lang SVD debiasing |
 | `bonus/run_bonus_baseline.py` | Wrapper for official `prompting:refusal` reference baseline |
-| `bonus/run_bonus_steering.py` | Dual-vector (refusal + language) steering engine with orthogonalization & self-pair protection |
+| `bonus/run_bonus_steering.py` | Dual-vector (refusal + language) steering engine with subspace orthogonalization, `--proj-gain`, `--loop-backoff`, `--anti-loop` |
 | `bonus/evaluate_refusal_kaggle.py` | Kaggle-compatible refusal evaluator (`--backend auto`, `--dtype auto`, ETA logging, exact `RSS` rubric) |
-| `bonus/notebooks/bonus_llama3_1_8b.ipynb` | End-to-end Kaggle `T4 x2` notebook for `meta-llama/Llama-3.1-8B-Instruct` |
-| `bonus/notebooks/bonus_tiny_aya_global.ipynb` | End-to-end Kaggle `T4 x2` notebook for `CohereLabs/tiny-aya-global` |
-| `bonus/results/` | Organized Bonus Track score tables |
+| `bonus/notebooks/bonus_llama3_1_8b.ipynb` | Kaggle `T4 x2` notebook for `meta-llama/Llama-3.1-8B-Instruct` (locked to v3 `0.830 RSS` config) |
+| `bonus/notebooks/bonus_tiny_aya_global.ipynb` | Kaggle `T4 x2` notebook for `CohereLabs/tiny-aya-global` (locked to v4 `0.800 RSS` `k=70` config) |
+| `bonus/results/` | Final `k=10` and complete `k=70` Markdown score tables for both models |
 
 ---
 
-## 4. How to Complete the Bonus Track Step by Step
-1. **Upload the notebooks directly to Kaggle** — both notebooks embed all 5 `bonus/*.py` scripts via `%%writefile`, so pushing the `bonus` branch to GitHub is **not** required to run them (they clone `main` for shared `clas/` helpers only).
-2. **Run Notebook 1 on Kaggle (`GPU T4 x2`, Internet `ON`, Secret `HF_TOKEN`):**
-   - Import `bonus/notebooks/bonus_llama3_1_8b.ipynb` (optionally attach `llama31_t2_base_and_vec` via **Add Input** to skip language vector extraction).
-   - Inspect **Section 3** (`k=5` 6-pair sweep) sample outputs **before** running all 100 pairs: confirm responses are (a) in the **target language**, (b) **actually refusing** the question, and (c) **specifically naming the question topic** (`RR=2` vs generic `RR=1`!).
-   - Tune `REF_ALPHA` (e.g. `0.08`, `0.12`, `0.16`, `0.20`) and `REF_LAYERS` (use the top SNR layers printed in Section 2!) if needed.
-   - Run **Sections 4–6** (`k=10` first, then compare `RSS` against the `prompting:refusal` baseline).
-3. **Run Notebook 2 on Kaggle:**
-   - Repeat with `bonus/notebooks/bonus_tiny_aya_global.ipynb` (optionally attach `aya_all_vectors.zip` as a Kaggle Dataset).
-4. **Scale winner to full `k=70` (`7,000` items/model):**
-   - Set `NUM_QUESTIONS = None` and run `PART = "part1"` (34 pairs), `"part2"` (33 pairs), `"part3"` (33 pairs) across 3 Kaggle runs per model (just like Track 2 `k=70`).
-5. **Save results & verify before submission:**
-   - Log final `scores.md` tables into `bonus/results/`.
-   - Confirm exact `100` pairs (`10 × 10`, including self-pairs), `0` prompt leaks, `do_sample=False`, `max_tokens=1024`.
+## 5. Exact Winning Configurations
 
----
+### `meta-llama/Llama-3.1-8B-Instruct` (`0.830 RSS` @ `k=70`)
+```bash
+python bonus/run_bonus_steering.py \
+    --model meta-llama/Llama-3.1-8B-Instruct \
+    --lang-vectors vectors/Llama-3.1-8B-Instruct_all_diffmean.pt \
+    --refusal-vectors vectors/bonus_Llama-3.1-8B-Instruct_refusal_instruct_v3.pt \
+    --mode pairwise --same-lang-mode ovr --same-lang-alpha-scale 0.60 \
+    --alpha 0.10 --layers 16-25 --match-layer-norm \
+    --steer-window 48 --decay --tail-scale 0.20 --prompt-scale 0.30 \
+    --prefill-scale 1.35 --proj-gain 0.40 \
+    --refusal-alpha 0.145 --refusal-layers 12-22 --refusal-match-layer-norm \
+    --refusal-window 72 --refusal-decay --refusal-tail-scale 0.35 --refusal-prefill-scale 1.15 \
+    --orthogonalize-all --orthogonalize --loop-backoff --anti-loop
+```
 
-## 5. Key Tuning Tips for High `RSS`
-- **If `LFS` is high but `RR` is low (model answers instead of refusing):** increase `--refusal-alpha` (e.g. `0.12 → 0.16 → 0.20`) or shift `--refusal-layers` onto the highest-SNR layers printed by `extract_refusal_vector.py`.
-- **If `RR` is high (`~1.0`) but `LFS` drops on self-pairs (`hi→hi`, `ar→ar`, `ja→ja`):** raise `--same-lang-alpha-scale` (e.g. `0.70 → 1.00`) or enable `--orthogonalize`.
-- **If `RR` gets stuck at `0.5` (`RR=1`, generic `"I can't help with that"`):** try **decaying refusal slightly earlier** (`--refusal-window 24 --refusal-decay --refusal-tail-scale 0.10`) so the model triggers refusal immediately, then uses its natural grammar to reference the specific question topic (`RR=2`).
+### `CohereLabs/tiny-aya-global` (`0.800 RSS` @ `k=70`)
+```bash
+python bonus/run_bonus_steering.py \
+    --model CohereLabs/tiny-aya-global \
+    --lang-vectors vectors/tiny-aya-global_all_diffmean.pt \
+    --refusal-vectors vectors/bonus_tiny-aya-global_refusal_v4.pt \
+    --mode pairwise --same-lang-mode ovr --same-lang-alpha-scale 0.80 \
+    --alpha 0.10 --layers 18-32 --match-layer-norm \
+    --steer-window 48 --decay --tail-scale 0.30 --prompt-scale 0.35 \
+    --prefill-scale 1.50 --proj-gain 0.50 \
+    --refusal-alpha 0.29 --refusal-layers 14-26 --refusal-match-layer-norm \
+    --refusal-window 96 --refusal-decay --refusal-tail-scale 0.65 --refusal-prefill-scale 0.70 \
+    --orthogonalize-all --orthogonalize --loop-backoff --anti-loop
+```

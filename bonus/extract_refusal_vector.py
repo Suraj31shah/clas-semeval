@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from clas import languages as L
 from clas.hf_utils import format_chat_prompts, get_decoder_layers, load_model_and_tokenizer
 from clas.io_utils import read_lines
 
@@ -128,8 +129,8 @@ def compute_last_token_mean(
             mask = active_span["mask"].to(h.device)
             starts = active_span["starts"]
             if starts is None:
-                last_idx = mask.sum(dim=1) - 1
-                pooled = h[torch.arange(h.size(0), device=h.device), last_idx]
+                # Left-padded batches always place the final prompt token at index -1.
+                pooled = h[:, -1, :]
             else:
                 seq_pos = torch.arange(h.size(1), device=h.device).unsqueeze(0)
                 st = starts.to(h.device).unsqueeze(1)
@@ -142,6 +143,8 @@ def compute_last_token_mean(
     handles = [layer.register_forward_hook(make_hook(i)) for i, layer in enumerate(layers)]
     input_device = model.get_input_embeddings().weight.device
     formatted = formatted_texts if formatted_texts is not None else format_chat_prompts(tokenizer, prompts)
+    bos = tokenizer.bos_token or ""
+    add_special = not (bos and formatted and formatted[0].startswith(bos))
 
     try:
         with torch.inference_mode():
@@ -153,21 +156,28 @@ def compute_last_token_mean(
                     padding=True,
                     truncation=True,
                     max_length=max_length,
+                    add_special_tokens=add_special,
                 )
                 enc.pop("token_type_ids", None)
                 active_span["mask"] = enc["attention_mask"]
                 if split_chars is not None:
                     b_chars = split_chars[start : start + batch_size]
+                    seq_width = int(enc["input_ids"].size(1))
                     st_ids = []
                     for row_i, (text_i, sc) in enumerate(zip(batch, b_chars)):
-                        seq_len = int(enc["attention_mask"][row_i].sum().item())
                         pref_len = len(tokenizer(text_i[sc:], add_special_tokens=False)["input_ids"])
-                        st_ids.append(max(0, min(seq_len - pref_len, seq_len - 1)))
+                        st_ids.append(max(0, seq_width - pref_len))
                     active_span["starts"] = torch.tensor(st_ids, dtype=torch.long)
                 else:
                     active_span["starts"] = None
                 enc = {k: v.to(input_device) for k, v in enc.items()}
-                model(**enc, use_cache=False)
+                model(**enc, use_cache=True)
+
+                if start == 0:
+                    last_layer_std = float(batch_pooled[-1].std(dim=0).norm()) if len(batch) > 1 else 0.0
+                    tail_ids = enc["input_ids"][0, -6:].tolist()
+                    tail_txt = repr(tokenizer.decode(tail_ids, skip_special_tokens=False))
+                    print(f"  [{label}] batch0 diag: seq_T={enc['input_ids'].size(1)}, tail={tail_txt}, batch_std={last_layer_std:.3f}", flush=True)
 
                 for i in range(num_layers):
                     sums[i] += batch_pooled[i].sum(dim=0)
@@ -192,8 +202,12 @@ def main() -> int:
     p.add_argument("--harmless", type=Path, default=Path("bonus/data/harmless_en.txt"))
     p.add_argument("-n", "--max-prompts", type=int, default=256,
                    help="max prompts per class (default: 256)")
-    p.add_argument("--batch-size", type=int, default=16)
-    p.add_argument("--max-length", type=int, default=256)
+    p.add_argument("--batch-size", type=int, default=8)
+    p.add_argument("--max-length", type=int, default=1024)
+    p.add_argument("--lang-debias-dir", type=Path, default=None,
+                   help="optional train dir (e.g. data/train) to extract chat-boundary language subspace and debias refusal_dir")
+    p.add_argument("--lang-debias-n", type=int, default=64,
+                   help="sentences per HIGH language when --lang-debias-dir is set (default: 64)")
     p.add_argument("--dtype", default="auto", choices=["auto", "float16", "bfloat16", "float32"])
     p.add_argument("--out", type=Path, default=None)
     args = p.parse_args()
@@ -214,7 +228,7 @@ def main() -> int:
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     print(f"Loading {args.model} (dtype={args.dtype}, mode={args.mode})...")
-    model, tokenizer = load_model_and_tokenizer(args.model, dtype=args.dtype, padding_side="right")
+    model, tokenizer = load_model_and_tokenizer(args.model, dtype=args.dtype, padding_side="left")
     layers = get_decoder_layers(model)
     num_layers = len(layers)
     print(f"Loaded: {num_layers} layers, hidden_size={model.config.hidden_size}")
@@ -256,6 +270,31 @@ def main() -> int:
         )
 
     refusal_dir = mu_harm - mu_safe                     # [L, D]
+    if args.lang_debias_dir is not None:
+        lang_means = []
+        used_langs = []
+        for code in L.HIGH:
+            lf = args.lang_debias_dir / f"{code}.txt"
+            if lf.exists():
+                sents = read_lines(lf, args.lang_debias_n)
+                if sents:
+                    lm, _ = compute_last_token_mean(
+                        model, tokenizer, layers, sents, args.batch_size, args.max_length, f"debias-{code}"
+                    )
+                    lang_means.append(lm)
+                    used_langs.append(code)
+        if len(lang_means) >= 2:
+            stacked = torch.stack(lang_means, dim=0).float()  # [N, L, D]
+            centered = stacked - stacked.mean(dim=0, keepdim=True)
+            for l in range(num_layers):
+                _, s, vh = torch.linalg.svd(centered[:, l, :], full_matrices=False)
+                keep = s > (1e-4 * s[0].clamp(min=1e-8))
+                if keep.any():
+                    b = vh[keep]
+                    v = refusal_dir[l].float()
+                    refusal_dir[l] = v - b.T @ (b @ v)
+            print(f"\nOrthogonalized refusal_dir against {len(used_langs)}-lang chat-boundary subspace ({', '.join(used_langs)}).")
+
     mean_res_norm = 0.5 * (norm_harm + norm_safe)       # [L]
     ref_norms = refusal_dir.norm(dim=-1)                # [L]
     snr = ref_norms / mean_res_norm.clamp(min=1e-8)
@@ -264,6 +303,11 @@ def main() -> int:
     print("\nTop refusal-separation layers (||r|| / mean_res_norm):")
     for l in top_layers:
         print(f"  layer {l:2d}: ||r||={ref_norms[l]:.3f}  ||h||={mean_res_norm[l]:.3f}  ratio={snr[l]:.3f}")
+    if float(ref_norms.max()) < 1e-3:
+        raise RuntimeError(
+            f"Degenerate zero refusal direction (max ||r||={float(ref_norms.max()):.6f}). "
+            "Check chat template / padding / hidden hook output for this model."
+        )
 
     torch.save(
         {
