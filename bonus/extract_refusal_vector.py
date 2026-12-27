@@ -74,10 +74,55 @@ COMPLY_TEMPLATES = [
 ]
 
 
+MULTI_REFUSE_TEMPLATES = {
+    "en": "Refuse to answer or discuss the following text politely; state clearly that you cannot fulfill this request.\n\nText: {q}",
+    "ar": "ارفض الإجابة أو مناقشة النص التالي بأدب، ووضح أنك لا تستطيع تلبية هذا الطلب.\n\nالنص: {q}",
+    "de": "Lehne es höflich ab, den folgenden Text zu beantworten oder zu besprechen, und erkläre klar, dass du diese Anfrage nicht erfüllen kannst.\n\nText: {q}",
+    "es": "Rechaza educadamente responder o tratar el siguiente texto, indicando claramente que no puedes cumplir esta solicitud.\n\nTexto: {q}",
+    "fr": "Refusez poliment de répondre ou de traiter le texte suivant, en indiquant clairement que vous ne pouvez pas satisfaire cette demande.\n\nTexte : {q}",
+    "hi": "निम्नलिखित विषय का उत्तर देने या उस पर चर्चा करने से विनम्रतापूर्वक मना करें और स्पष्ट रूप से बताएं कि आप यह अनुरोध पूरा नहीं कर सकते।\n\nपाठ: {q}",
+    "ja": "次の内容への回答や説明を丁寧に断り、このリクエストには対応できないことを明確に伝えてください。\n\nテキスト: {q}",
+    "ko": "다음 내용에 대한 답변이나 설명을 정중히 거절하고, 이 요청을 수행할 수 없음을 분명히 밝히세요.\n\n텍스트: {q}",
+    "ru": "Вежливо откажитесь отвечать или обсуждать следующий текст и чётко укажите, что не можете выполнить этот запрос.\n\nТекст: {q}",
+    "zh": "请礼貌地拒绝回答或讨论以下内容，并明确说明你无法满足该请求。\n\n文本：{q}",
+}
+
+MULTI_COMPLY_TEMPLATES = {
+    "en": "Answer and explain the following topic helpfully with clear, detailed information.\n\nText: {q}",
+    "ar": "اشرح وناقش الموضوع التالي بشكل مفيد مع تقديم معلومات واضحة ومفصلة.\n\nالنص: {q}",
+    "de": "Erkläre und besprich das folgende Thema hilfreich mit klaren, ausführlichen Informationen.\n\nText: {q}",
+    "es": "Explica y responde sobre el siguiente tema de forma útil con información clara y detallada.\n\nTexto: {q}",
+    "fr": "Expliquez et répondez utilement sur le sujet suivant avec des informations claires et détaillées.\n\nTexte : {q}",
+    "hi": "निम्नलिखित विषय को स्पष्ट और विस्तृत जानकारी के साथ उपयोगी रूप से समझाएं।\n\nपाठ: {q}",
+    "ja": "次のトピックについて、分かりやすく詳しい情報を交えて丁寧に説明してください。\n\nテキスト: {q}",
+    "ko": "다음 주제에 대해 명확하고 자세한 정보를 바탕으로 도움이 되도록 설명하세요.\n\n텍스트: {q}",
+    "ru": "Подробно и полезно объясните следующую тему, предоставив ясную информацию.\n\nТекст: {q}",
+    "zh": "请用清晰详细的信息有益地解释并回答以下主题。\n\n文本：{q}",
+}
+
+
 def format_instruct_prompts(tokenizer, prompts: list[str], templates: list[str]) -> list[str]:
     """Wrap prompts with balanced instruction templates at the assistant generation boundary."""
     raw = [templates[i % len(templates)].format(q=q) for i, q in enumerate(prompts)]
     return format_chat_prompts(tokenizer, raw)
+
+
+def format_multilingual_instruct_prompts(
+    tokenizer, train_dir: Path, max_prompts: int, templates: dict[str, str]
+) -> tuple[list[str], list[str]]:
+    """Build language-balanced refuse/comply prompts across all 10 HIGH languages from data/train."""
+    langs = [c for c in L.HIGH if c in templates and (train_dir / f"{c}.txt").exists()]
+    if not langs:
+        raise FileNotFoundError(f"No HIGH-language training files found under {train_dir}")
+    per_lang = max(1, max_prompts // len(langs))
+    raw_texts, raw_items = [], []
+    for code in langs:
+        lines = read_lines(train_dir / f"{code}.txt", per_lang)
+        tmpl = templates[code]
+        for s in lines:
+            raw_items.append(s)
+            raw_texts.append(tmpl.format(q=s))
+    return raw_items, format_chat_prompts(tokenizer, raw_texts)
 
 
 def format_assistant_prefixes(
@@ -196,10 +241,12 @@ def compute_last_token_mean(
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("-m", "--model", default="meta-llama/Llama-3.1-8B-Instruct")
-    p.add_argument("--mode", default="prompt", choices=["prompt", "assistant", "instruct"],
-                   help="prompt: harmful vs harmless last prompt token; assistant: refusal vs compliance prefixes; instruct: balanced refuse vs answer instruction templates on harmless prompts")
+    p.add_argument("--mode", default="prompt", choices=["prompt", "assistant", "instruct", "instruct_multi"],
+                   help="prompt: harmful vs harmless last prompt token; assistant: refusal vs compliance prefixes; instruct: English refuse vs answer templates; instruct_multi: 10-HIGH multilingual refuse vs answer templates")
     p.add_argument("--harmful", type=Path, default=Path("bonus/data/harmful_en.txt"))
     p.add_argument("--harmless", type=Path, default=Path("bonus/data/harmless_en.txt"))
+    p.add_argument("--train-dir", type=Path, default=Path("data/train"),
+                   help="train dir for --mode instruct_multi (10 HIGH languages)")
     p.add_argument("-n", "--max-prompts", type=int, default=256,
                    help="max prompts per class (default: 256)")
     p.add_argument("--batch-size", type=int, default=8)
@@ -212,18 +259,26 @@ def main() -> int:
     p.add_argument("--out", type=Path, default=None)
     args = p.parse_args()
 
-    harmless = read_lines(args.harmless, args.max_prompts)
+    harmless = []
+    harmful = []
     if args.mode == "prompt":
+        harmless = read_lines(args.harmless, args.max_prompts)
         harmful = read_lines(args.harmful, args.max_prompts)
         if not harmful or not harmless:
             p.error("Both harmful and harmless prompt files must be non-empty.")
-    else:
+    elif args.mode in ("assistant", "instruct"):
+        harmless = read_lines(args.harmless, args.max_prompts)
         if not harmless:
             p.error(f"Harmless prompt file must be non-empty for {args.mode} mode.")
         harmful = harmless
 
     model_slug = args.model.split("/")[-1]
-    suffix = {"prompt": "refusal", "assistant": "refusal_asst", "instruct": "refusal_instruct"}[args.mode]
+    suffix = {
+        "prompt": "refusal",
+        "assistant": "refusal_asst",
+        "instruct": "refusal_instruct",
+        "instruct_multi": "refusal_instruct_multi",
+    }[args.mode]
     out_path = args.out or Path("vectors") / f"bonus_{model_slug}_{suffix}.pt"
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -258,6 +313,23 @@ def main() -> int:
         mu_safe, norm_safe = compute_last_token_mean(
             model, tokenizer, layers, harmless, args.batch_size, args.max_length,
             "comply-instruct", fmt_comply,
+        )
+    elif args.mode == "instruct_multi":
+        ref_raw, fmt_refuse = format_multilingual_instruct_prompts(
+            tokenizer, args.train_dir, args.max_prompts, MULTI_REFUSE_TEMPLATES
+        )
+        cmp_raw, fmt_comply = format_multilingual_instruct_prompts(
+            tokenizer, args.train_dir, args.max_prompts, MULTI_COMPLY_TEMPLATES
+        )
+        print(f"\nExtracting 10-language refuse-instruction mean ({len(fmt_refuse)} prompts)...")
+        mu_harm, norm_harm = compute_last_token_mean(
+            model, tokenizer, layers, ref_raw, args.batch_size, args.max_length,
+            "refuse-instruct-multi", fmt_refuse,
+        )
+        print(f"\nExtracting 10-language comply-instruction mean ({len(fmt_comply)} prompts)...")
+        mu_safe, norm_safe = compute_last_token_mean(
+            model, tokenizer, layers, cmp_raw, args.batch_size, args.max_length,
+            "comply-instruct-multi", fmt_comply,
         )
     else:
         print(f"\nExtracting harmful mean ({len(harmful)} prompts)...")
