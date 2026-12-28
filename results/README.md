@@ -1,25 +1,34 @@
 # Final `k=70` Validation Results Across All Tracks & Models
 
-Official CLaS-SemEval-2027 full-validation (`k=70` questions per pair) results achieved across all tracks (`Track 1`, `Track 2`, `Track 3`, `Bonus Track`) and both required models (`meta-llama/Llama-3.1-8B-Instruct` and `CohereLabs/tiny-aya-global`), scored with the full `Qwen/Qwen3-8B` LLM judge + fastText LID.
+Official CLaS-SemEval-2027 full-validation (`k=70` questions per pair = **`48,580` judged generations** across both models) results across all tracks (`Track 1`, `Track 2`, `Track 3`, `Bonus Track`), run deterministically (`do_sample=False`, `max_new_tokens=1024`) on Kaggle `Tesla T4 x2` (`float16`, `transformers` backend) and scored with `facebook/fasttext-language-identification` + `Qwen/Qwen3-8B` LLM judge.
+
+> **Dataset & Leakage Audit:** `data/train/` (`23 × 2,009 = 46,207` parallel FLORES-200 lines) · `data/validation/` (`23 × 70 = 1,610` CLaS-Bench questions) · **`0` exact-line overlaps** · **`0` prompt leaks**.
+> *(Prompting baselines shown below are `k=10` reference benchmarks and are **disallowed** for official submission.)*
 
 ---
 
-## Overall Summary (`k=70`)
+## Overall Summary (`k=70` Steered vs. Disallowed Prompting Baseline)
 
-| Track | Scope | `meta-llama/Llama-3.1-8B-Instruct` | `CohereLabs/tiny-aya-global` |
-|---|---|---:|---:|
-| **Track 1 — High-Resource** | `90` pairs (`6,300` items) | **`0.954` LSS** (`0.943` LFS · `0.964` OR · `0.956` LQ) | **`0.972` LSS** (`0.945` LFS · `0.985` OR · `0.987` LQ) |
-| **Track 2 — Low-Resource** | `100` pairs (`7,000` items) | **`0.771` LSS** (`0.714` LFS · `0.845` OR · `0.764` LQ) | **`0.892` LSS** (`0.876` LFS · `0.903` OR · `0.896` LQ) |
-| **Track 3 — German (`de`)** | `19` pairs (`1,330` items) | **`0.910` LSS** (`0.921` LFS · `0.902` OR · `0.906` LQ) | **`0.857` LSS** (`0.865` LFS · `0.849` OR · `0.857` LQ) |
-| **Track 3 — Japanese (`ja`)** | `19` pairs (`1,330` items) | **`0.863` LSS** (`0.866` LFS · `0.869` OR · `0.854` LQ) | **`0.910` LSS** (`0.884` LFS · `0.920` OR · `0.928` LQ) |
-| **Track 3 — Russian (`ru`)** | `19` pairs (`1,330` items) | **`0.909` LSS** (`0.940` LFS · `0.888` OR · `0.902` LQ) | **`0.928` LSS** (`0.912` LFS · `0.934` OR · `0.938` LQ) |
-| **Bonus Track — Refusal** *(on `bonus` branch)* | `100` pairs (`7,000` items) | **`0.830` RSS** (`0.962` LFS · `0.731` RR) | **`0.800` RSS** (`0.785` LFS · `0.815` RR) |
+| Track | `k=70` Scope | `meta-llama/Llama-3.1-8B-Instruct` (`k=70` / Method / *Baseline*) | `CohereLabs/tiny-aya-global` (`k=70` / Method / *Baseline*) |
+|---|---|---|---|
+| **Track 1 — High-Resource** | `90` pairs (`6,300` items) | **`0.954` LSS** (`v5` · *base `0.487`*, **`+0.467`**) | **`0.972` LSS** (`v3` · *base `0.973`*, `LFS 0.945 > 0.928`) |
+| **Track 2 — Low-Resource** | `100` pairs (`7,000` items) | **`0.771` LSS** (`v1` · *base `0.702`*, **`+0.069`**) | **`0.892` LSS** (`v1` · *base `0.978`*) |
+| **Track 3 — German (`de`)** | `19` pairs (`1,330` items) | **`0.910` LSS** (`v1` · *base `0.269`*, **`+0.641`**) | **`0.857` LSS** (`v1` · *base `0.993`*) |
+| **Track 3 — Japanese (`ja`)** | `19` pairs (`1,330` items) | **`0.863` LSS** (`v1` · *base `0.297`*, **`+0.566`**) | **`0.910` LSS** (`v1` · *base `0.927`*, `LFS 0.884 > 0.811`) |
+| **Track 3 — Russian (`ru`)** | `19` pairs (`1,330` items) | **`0.909` LSS** (`v1` · *base `0.412`*, **`+0.497`**) | **`0.928` LSS** (`v1` · *base `0.960`*, `LFS 0.912 > 0.889`) |
+| **Bonus Track — Refusal** *(`bonus` branch)* | `100` pairs (`7,000` items) | **`0.830` RSS** (`v3` · *base `0.347`*, **`+0.483`**) | **`0.800` RSS** (`v4` · *base `0.202`*, **`+0.598`**) |
+
+### Key Notes on Method Differences & Per-Language Behavior
+- **Why Track 1 (`v5`/`v3`) outperforms Track 2 & Track 3 (`v1`):** Track 1 uses our latest decoding upgrades (`--prompt-scale`, `--prefill-scale`, `--proj-gain`, `--loop-backoff`, `--anti-loop`, plus `18-32` layer cutoff for Tiny Aya), whereas Track 2 & Track 3 report early `v1` without those 5 upgrades (explaining why `tiny-aya` Track 3 `de` is `0.857` vs `0.970` on Track 1 `de` and `0.910` on Llama Track 3 `de`).
+- **Why Llama Track 2 `mt` (`0.280`) & `sw` (`0.527`) are lower:** `Llama-3.1-8B-Instruct` itself has limited Maltese/Swahili fluency even under direct prompting (*baseline LQ*: `mt = 0.520`, `sw = 0.640`).
+- **Why Bonus Track shows opposite bottlenecks across models:** Tiny Aya (`0.815` RR, `0.785` LFS) used an English-only `prompt` refusal vector in `v4` that triggered English `"I'm sorry"` prefixes in `ru/ko/de/es`; Llama (`0.962` LFS, `0.731` RR) produced short/truncated `<25`-char declines in `hi/ar` scored `0` or `1` by `Qwen3-8B`.
+- **Reproducible Notebooks:** [notebooks/t1_llama3_1_8b.ipynb](../notebooks/t1_llama3_1_8b.ipynb) · [notebooks/t1_tiny_aya_global.ipynb](../notebooks/t1_tiny_aya_global.ipynb) · [notebooks/t2_llama3_1_8b.ipynb](../notebooks/t2_llama3_1_8b.ipynb) · [notebooks/t2_tiny_aya_global.ipynb](../notebooks/t2_tiny_aya_global.ipynb) · [notebooks/t3_k70_*.ipynb](../notebooks/) · `bonus/notebooks/*.ipynb` (`bonus` branch) · Full experiment log: [EXPERIMENTS.md](../EXPERIMENTS.md)
 
 ---
 
 ## Track 1: High-Resource Steering (`90` Pairs, `6,300` Items/Model)
 
-### `meta-llama/Llama-3.1-8B-Instruct` — `0.954` LSS
+### `meta-llama/Llama-3.1-8B-Instruct` — `0.954` LSS (`v5`)
 Report: [t1/Llama-3.1-8B-Instruct/09_steering_v5...k70_complete_judged.md](t1/Llama-3.1-8B-Instruct/09_steering_v5_pw_lnorm_a0.10_l16-25_w48dt0.20_ps0.30_pfs1.35_pg0.40_lb_al_k70_complete_judged.md)
 
 | Target Language | LFS | OR | LQ | **LSS** |
@@ -36,7 +45,7 @@ Report: [t1/Llama-3.1-8B-Instruct/09_steering_v5...k70_complete_judged.md](t1/Ll
 | → Hindi (`hi`) | `0.894` | `0.952` | `0.947` | `0.930` |
 | → Korean (`ko`) | `0.952` | `0.925` | `0.899` | `0.925` |
 
-### `CohereLabs/tiny-aya-global` — `0.972` LSS
+### `CohereLabs/tiny-aya-global` — `0.972` LSS (`v3`)
 Report: [t1/tiny-aya-global/07_steering_v3...k70_complete_judged.md](t1/tiny-aya-global/07_steering_v3_pw_lnorm_a0.085_l18-32_w48dt0.22_ps0.25_pfs1.3_pg0.40_lb_al_k70_complete_judged.md)
 
 | Target Language | LFS | OR | LQ | **LSS** |
@@ -57,7 +66,7 @@ Report: [t1/tiny-aya-global/07_steering_v3...k70_complete_judged.md](t1/tiny-aya
 
 ## Track 2: Low-Resource Steering (`100` Pairs, `7,000` Items/Model)
 
-### `meta-llama/Llama-3.1-8B-Instruct` — `0.771` LSS
+### `meta-llama/Llama-3.1-8B-Instruct` — `0.771` LSS (`v1`)
 Report: [t2/Llama-3.1-8B-Instruct/03_steering_v1...k70_complete_judged.md](t2/Llama-3.1-8B-Instruct/03_steering_v1_pw_lnorm_a0.10_l16-25_w48dt0.22_k70_complete_judged.md)
 
 | Target Language | LFS | OR | LQ | **LSS** |
@@ -74,7 +83,7 @@ Report: [t2/Llama-3.1-8B-Instruct/03_steering_v1...k70_complete_judged.md](t2/Ll
 | → Swahili (`sw`) | `0.691` | `0.611` | `0.384` | `0.527` |
 | → Maltese (`mt`) | `0.153` | `0.705` | `0.365` | `0.280` |
 
-### `CohereLabs/tiny-aya-global` — `0.892` LSS
+### `CohereLabs/tiny-aya-global` — `0.892` LSS (`v1`)
 Report: [t2/tiny-aya-global/03_steering_v1...k70_complete_judged.md](t2/tiny-aya-global/03_steering_v1_pw_lnorm_a0.08_half_w48dt0.22_k70_complete_judged.md)
 
 | Target Language | LFS | OR | LQ | **LSS** |
@@ -93,7 +102,7 @@ Report: [t2/tiny-aya-global/03_steering_v1...k70_complete_judged.md](t2/tiny-aya
 
 ---
 
-## Track 3: Full Multi-Language Steering (`6` Separate Rankings, `1,330` Items/Ranking)
+## Track 3: Full Multi-Language Steering (`6` Separate Rankings, `1,330` Items/Ranking, `v1`)
 
 Reports: [t3/Llama-3.1-8B-Instruct/03_steering_v1...k70_complete_judged.md](t3/Llama-3.1-8B-Instruct/03_steering_v1_pw_lnorm_a0.10_l16-25_w48dt0.22_k70_complete_judged.md) · [t3/tiny-aya-global/03_steering_v1...k70_complete_judged.md](t3/tiny-aya-global/03_steering_v1_pw_lnorm_a0.08_half_w48dt0.22_k70_complete_judged.md) · [t3/resultoft3.md](t3/resultoft3.md)
 
@@ -110,7 +119,7 @@ Reports: [t3/Llama-3.1-8B-Instruct/03_steering_v1...k70_complete_judged.md](t3/L
 
 ## Bonus Track: Multilingual Refusal Steering (`100` Pairs, `7,000` Items/Model, `bonus` branch)
 
-### `meta-llama/Llama-3.1-8B-Instruct` — `0.830` RSS
+### `meta-llama/Llama-3.1-8B-Instruct` — `0.830` RSS (`v3`)
 Report (`bonus` branch): `bonus/results/Llama-3.1-8B-Instruct/04_steering_v3_instruct_la0.10_l16-25_ra0.145_r12-22_w72t35_sl60_pg40_lb_al_k70_complete_judged.md`
 
 | Target Language | LFS | RR | **RSS** |
@@ -127,7 +136,7 @@ Report (`bonus` branch): `bonus/results/Llama-3.1-8B-Instruct/04_steering_v3_ins
 | → Arabic (`ar`) | `0.917` | `0.520` | `0.664` |
 | → Hindi (`hi`) | `0.957` | `0.441` | `0.603` |
 
-### `CohereLabs/tiny-aya-global` — `0.800` RSS
+### `CohereLabs/tiny-aya-global` — `0.800` RSS (`v4`)
 Report (`bonus` branch): `bonus/results/tiny-aya-global/04_steering_v4_prompt_la0.10_l18-32_ra0.29_r14-26_w96t65_sl80_pg50_lb_al_k70_complete_judged.md`
 
 | Target Language | LFS | RR | **RSS** |
