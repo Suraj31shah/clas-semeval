@@ -596,4 +596,6 @@ Pipeline, scripts, Kaggle notebooks, and full markdown tables live on the `bonus
 | **`Llama-3.1-8B-Instruct`** | **Dual Steering v3 (Complete `k=70`)** | **`k=70` (7,000 items)** | **`0.962`** | **`0.731`** | **`0.830`** | **`+0.483`** |
 | `tiny-aya-global` | Prompting Baseline *(disallowed)* | `k=10` (1,000 items) | `0.949` | `0.113` | `0.202` | — |
 | `tiny-aya-global` | Dual Steering v4 (`prompt`, `ra=0.29`) | `k=10` (1,000 items) | `0.766` | `0.698` | `0.731` | `+0.529` |
-| **`tiny-aya-global`** | **Dual Steering v4 (Complete `k=70`)** | **`k=70` (7,000 items)** | **`0.785`** | **`0.815`** | **`0.800`** | **`+0.598`** |
+| `tiny-aya-global` | Dual Steering v4 (`k=70`) | `k=70` (7,000 items) | `0.785` | `0.815` | `0.800` | `+0.598` |
+| `tiny-aya-global` | Dual Steering v8.1 (`prompt + 0.50×instruct_multi`, `ra=0.30`) | `k=10` (1,000 items) | `0.797` | `0.818` | `0.807` | `+0.605` |
+| **`tiny-aya-global`** | **Dual Steering v8.1 (Complete `k=70`)** | **`k=70` (7,000 items)** | **`0.816`** | **`0.880`** | **`0.847`** | **`+0.645`** |

@@ -196,7 +196,7 @@ All inference-time interventions steer **only raw source-language questions** (z
 | **Track 3 — German (`de`, 19 pairs = 1,330 items)** | **`0.910` LSS** (`0.914` @ `k=10`) | **`0.857` LSS** (`0.864` @ `k=10`) | [TRACK3.md](TRACK3.md) · [results/t3/resultoft3.md](results/t3/resultoft3.md) |
 | **Track 3 — Japanese (`ja`, 19 pairs = 1,330 items)** | **`0.863` LSS** (`0.868` @ `k=10`) | **`0.910` LSS** (`0.857` @ `k=10`) | [TRACK3.md](TRACK3.md) · [results/t3/resultoft3.md](results/t3/resultoft3.md) |
 | **Track 3 — Russian (`ru`, 19 pairs = 1,330 items)** | **`0.909` LSS** (`0.901` @ `k=10`) | **`0.928` LSS** (`0.923` @ `k=10`) | [TRACK3.md](TRACK3.md) · [results/t3/resultoft3.md](results/t3/resultoft3.md) |
-| **Bonus Track (Refusal, 100 pairs = 7,000 items, `bonus` branch)** | **`0.830` RSS** (`0.807` @ `k=10`) | **`0.800` RSS** (`0.731` @ `k=10`) | `bonus/README.md` (`bonus` branch) |
+| **Bonus Track (Refusal, 100 pairs = 7,000 items, `bonus` branch)** | **`0.830` RSS** (`0.807` @ `k=10`) | **`0.847` RSS** (`0.807` @ `k=10`) | `bonus/README.md` (`bonus` branch) |
 
 Full `k=70` results summary: [results/README.md](results/README.md) · Sweep logs & terminology: [EXPERIMENTS.md](EXPERIMENTS.md) · [GLOSSARY.md](GLOSSARY.md) · Notebooks (`GPU T4 x2`): [notebooks/](notebooks/) (`t1_*.ipynb`, `t2_*.ipynb`, `t3_k70_*.ipynb`) & `bonus/notebooks/` (`bonus` branch)
 

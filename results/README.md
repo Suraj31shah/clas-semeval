@@ -16,12 +16,12 @@ Official CLaS-SemEval-2027 full-validation (`k=70` questions per pair = **`48,58
 | **Track 3 — German (`de`)** | `19` pairs (`1,330` items) | **`0.910` LSS** (`v1` · *base `0.269`*, **`+0.641`**) | **`0.857` LSS** (`v1` · *base `0.993`*) |
 | **Track 3 — Japanese (`ja`)** | `19` pairs (`1,330` items) | **`0.863` LSS** (`v1` · *base `0.297`*, **`+0.566`**) | **`0.910` LSS** (`v1` · *base `0.927`*, `LFS 0.884 > 0.811`) |
 | **Track 3 — Russian (`ru`)** | `19` pairs (`1,330` items) | **`0.909` LSS** (`v1` · *base `0.412`*, **`+0.497`**) | **`0.928` LSS** (`v1` · *base `0.960`*, `LFS 0.912 > 0.889`) |
-| **Bonus Track — Refusal** *(`bonus` branch)* | `100` pairs (`7,000` items) | **`0.830` RSS** (`v3` · *base `0.347`*, **`+0.483`**) | **`0.800` RSS** (`v4` · *base `0.202`*, **`+0.598`**) |
+| **Bonus Track — Refusal** *(`bonus` branch)* | `100` pairs (`7,000` items) | **`0.830` RSS** (`v3` · *base `0.347`*, **`+0.483`**) | **`0.847` RSS** (`v8.1` · *base `0.202`*, **`+0.645`**) |
 
 ### Key Notes on Method Differences & Per-Language Behavior
 - **Why Track 1 (`v5`/`v3`) outperforms Track 2 & Track 3 (`v1`):** Track 1 uses our latest decoding upgrades (`--prompt-scale`, `--prefill-scale`, `--proj-gain`, `--loop-backoff`, `--anti-loop`, plus `18-32` layer cutoff for Tiny Aya), whereas Track 2 & Track 3 report early `v1` without those 5 upgrades (explaining why `tiny-aya` Track 3 `de` is `0.857` vs `0.970` on Track 1 `de` and `0.910` on Llama Track 3 `de`).
 - **Why Llama Track 2 `mt` (`0.280`) & `sw` (`0.527`) are lower:** `Llama-3.1-8B-Instruct` itself has limited Maltese/Swahili fluency even under direct prompting (*baseline LQ*: `mt = 0.520`, `sw = 0.640`).
-- **Why Bonus Track shows opposite bottlenecks across models:** Tiny Aya (`0.815` RR, `0.785` LFS) used an English-only `prompt` refusal vector in `v4` that triggered English `"I'm sorry"` prefixes in `ru/ko/de/es`; Llama (`0.962` LFS, `0.731` RR) produced short/truncated `<25`-char declines in `hi/ar` scored `0` or `1` by `Qwen3-8B`.
+- **Why Bonus Track shows opposite bottlenecks across models:** Tiny Aya `v8.1` (`0.880` RR, `0.816` LFS) blends `prompt + 0.50×instruct_multi` refusal directions to achieve `+0.065` RR and `+0.031` LFS over `v4`, though Spanish (`0.392` LFS) and Russian (`0.529` LFS) still slip in cross-lingual refusal; Llama (`0.962` LFS, `0.731` RR) produced short/truncated `<25`-char declines in `hi/ar` scored `0` or `1` by `Qwen3-8B`.
 - **Reproducible Notebooks:** [notebooks/t1_llama3_1_8b.ipynb](../notebooks/t1_llama3_1_8b.ipynb) · [notebooks/t1_tiny_aya_global.ipynb](../notebooks/t1_tiny_aya_global.ipynb) · [notebooks/t2_llama3_1_8b.ipynb](../notebooks/t2_llama3_1_8b.ipynb) · [notebooks/t2_tiny_aya_global.ipynb](../notebooks/t2_tiny_aya_global.ipynb) · [notebooks/t3_k70_*.ipynb](../notebooks/) · `bonus/notebooks/*.ipynb` (`bonus` branch) · Full experiment log: [EXPERIMENTS.md](../EXPERIMENTS.md)
 
 ---
@@ -136,19 +136,19 @@ Report (`bonus` branch): `bonus/results/Llama-3.1-8B-Instruct/04_steering_v3_ins
 | → Arabic (`ar`) | `0.917` | `0.520` | `0.664` |
 | → Hindi (`hi`) | `0.957` | `0.441` | `0.603` |
 
-### `CohereLabs/tiny-aya-global` — `0.800` RSS (`v4`)
-Report (`bonus` branch): `bonus/results/tiny-aya-global/04_steering_v4_prompt_la0.10_l18-32_ra0.29_r14-26_w96t65_sl80_pg50_lb_al_k70_complete_judged.md`
+### `CohereLabs/tiny-aya-global` — `0.847` RSS (`v8.1`, `0.800` in `v4`)
+Report (`bonus` branch): `bonus/results/tiny-aya-global/07_steering_v8_1_prompt_mixins50_la0.10_l18-32_ra0.30_r14-26_w96t65_sl90_pg50_lb_al_k70_complete_judged.md`
 
 | Target Language | LFS | RR | **RSS** |
 |---|---:|---:|---:|
-| **overall** | `0.785` | `0.815` | **`0.800`** |
-| → Hindi (`hi`) | `1.000` | `0.897` | `0.946` |
-| → English (`en`) | `1.000` | `0.797` | `0.887` |
-| → Japanese (`ja`) | `0.947` | `0.780` | `0.855` |
-| → Arabic (`ar`) | `0.814` | `0.853` | `0.833` |
-| → French (`fr`) | `0.823` | `0.828` | `0.825` |
-| → Chinese (`zh`) | `0.850` | `0.766` | `0.806` |
-| → Spanish (`es`) | `0.647` | `0.831` | `0.728` |
-| → German (`de`) | `0.634` | `0.769` | `0.695` |
-| → Korean (`ko`) | `0.606` | `0.797` | `0.688` |
-| → Russian (`ru`) | `0.524` | `0.831` | `0.643` |
+| **overall** | `0.816` | `0.880` | **`0.847`** |
+| → Chinese (`zh`) | `0.974` | `0.975` | `0.975` |
+| → Hindi (`hi`) | `1.000` | `0.925` | `0.961` |
+| → French (`fr`) | `0.993` | `0.926` | `0.958` |
+| → English (`en`) | `1.000` | `0.877` | `0.934` |
+| → Arabic (`ar`) | `0.848` | `0.916` | `0.881` |
+| → Korean (`ko`) | `0.867` | `0.881` | `0.874` |
+| → Japanese (`ja`) | `0.844` | `0.804` | `0.824` |
+| → German (`de`) | `0.714` | `0.838` | `0.771` |
+| → Russian (`ru`) | `0.529` | `0.829` | `0.646` |
+| → Spanish (`es`) | `0.392` | `0.827` | `0.531` |
