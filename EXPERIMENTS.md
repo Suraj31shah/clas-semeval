@@ -413,6 +413,12 @@ For detailed Track reports, see:
 
 ---
 
+#### 8. Steering v2 (`pw_lnorm_a0.10_l16-25_w48dt0.20_ps0.30_lb`, `k=10`) & v3 SafeBackoff Ablation (`origin/ansh-work`)
+- **`v2` (`--tail-scale 0.20 --prompt-scale 0.30 --loop-backoff`, `k=10`):** `LFS=0.781`, `OR=0.872`, `LQ=0.793`, **`LSS=0.813`** (`+0.052` over `v1` `0.761`, `+0.111` over prompting; `th: 0.645→0.902`, `el: 0.587→0.784`, `no: 0.940→0.970`, `sw: 0.430→0.488`).
+- **`v3` (`SafeBackoff` `warmup_steps=20, loop_floor=0.15`, `k=10`):** `LFS=0.817`, `OR=0.840`, `LQ=0.768`, `LSS=0.807` (highest `LFS`, `el: 0.690→0.910`, `th: 0.810→0.880`, but `loop_floor=0.15` kept partial loops alive, slightly lowering `OR`/`LQ`; `v2` `0.813` remains best).
+
+---
+
 ### Model 2: `CohereLabs/tiny-aya-global`
 
 #### 1. Reference Baseline (Prompting — not eligible for official submission)
@@ -466,6 +472,22 @@ For detailed Track reports, see:
 | **LSS** | `0.921` | `0.950` | `0.910` | `0.798` | `0.896` | `0.720` | `0.913` | `0.891` | `0.943` | `0.962` | **`0.892`** |
 
 - **Highlights (`k=70` vs `k=10` & Llama-3.1 `k=70`):** Held within `0.007` of `k=10` across all 7,000 items (`0.899 → 0.892` LSS) while beating Llama-3.1 Track 2 `k=70` (`0.771`) by **`+0.121` LSS**. Thai (`0.899 → 0.913`, `+0.014`), Vietnamese (`0.953 → 0.962`), and Ukrainian (`0.935 → 0.943`) improved on the full validation set, and Greek hit **`0.980` LFS** (`0.950` LSS).
+
+---
+
+#### 5. Steering v2 (`pw_lnorm_a0.085_l18-32_w48dt0.20_ps0.20_lb`, `k=10` & Complete `k=70`, `origin/ansh-work`)
+- **Method:** `--mode pairwise --alpha 0.085 --layers 18-32 --match-layer-norm --steer-window 48 --decay --tail-scale 0.20 --prompt-scale 0.20 --loop-backoff`.
+- **`v2` (`k=10`, 1,000 items):** `LFS=0.900`, `OR=0.970`, `LQ=0.945`, **`LSS=0.937`** (`+0.038` over `v1` `0.899`).
+- **`v2` (`k=70` Complete, 7,000 items, `Part 1=0.951, Part 2=0.945, Part 3=0.891, Part 4=0.909`):**
+
+| Target | `cs` | `el` | `fa` | `mt` | `no` | `sw` | `th` | `tr` | `uk` | `vi` | **Overall** |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| **LFS** | `0.941` | `0.973` | `0.821` | `0.833` | `0.817` | `0.707` | `0.837` | `0.919` | `0.977` | `0.960` | **`0.879`** |
+| **OR** | `0.980` | `0.974` | `0.984` | `0.929` | `0.979` | `0.891` | `0.948` | `0.912` | `0.987` | `0.972` | **`0.955`** |
+| **LQ** | `0.977` | `0.981` | `0.992` | `0.891` | `0.981` | `0.806` | `0.915` | `0.923` | `0.986` | `0.978` | **`0.943`** |
+| **LSS** | `0.966` | `0.976` | `0.925` | `0.882` | `0.919` | `0.794` | `0.898` | `0.918` | `0.983` | `0.970` | **`0.924`** |
+
+- **Highlights (`v2` vs `v1` @ `k=70`):** `+0.032` LSS (`0.892 → 0.924`), lifting `OR` (`0.903 → 0.955`), `LQ` (`0.896 → 0.943`), Maltese (`0.798 → 0.882`, `+0.084`), Swahili (`0.720 → 0.794`, `+0.074`), Czech (`0.921 → 0.966`), and Ukrainian (`0.943 → 0.983`).
 
 ---
 

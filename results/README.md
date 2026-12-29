@@ -12,14 +12,14 @@ Official CLaS-SemEval-2027 full-validation (`k=70` questions per pair = **`48,58
 | Track | `k=70` Scope | `meta-llama/Llama-3.1-8B-Instruct` (`k=70` / Method / *Baseline*) | `CohereLabs/tiny-aya-global` (`k=70` / Method / *Baseline*) |
 |---|---|---|---|
 | **Track 1 — High-Resource** | `90` pairs (`6,300` items) | **`0.954` LSS** (`v5` · *base `0.487`*, **`+0.467`**) | **`0.972` LSS** (`v3` · *base `0.973`*, `LFS 0.945 > 0.928`) |
-| **Track 2 — Low-Resource** | `100` pairs (`7,000` items) | **`0.771` LSS** (`v1` · *base `0.702`*, **`+0.069`**) | **`0.892` LSS** (`v1` · *base `0.978`*) |
+| **Track 2 — Low-Resource** | `100` pairs (`7,000` items) | **`0.771` LSS** (`v1` `k=70` · `0.813` `v2` @ `k=10` · *base `0.702`*) | **`0.924` LSS** (`v2` · *base `0.978`*, `v1` `0.892`) |
 | **Track 3 — German (`de`)** | `19` pairs (`1,330` items) | **`0.910` LSS** (`v1` · *base `0.269`*, **`+0.641`**) | **`0.857` LSS** (`v1` · *base `0.993`*) |
 | **Track 3 — Japanese (`ja`)** | `19` pairs (`1,330` items) | **`0.863` LSS** (`v1` · *base `0.297`*, **`+0.566`**) | **`0.910` LSS** (`v1` · *base `0.927`*, `LFS 0.884 > 0.811`) |
 | **Track 3 — Russian (`ru`)** | `19` pairs (`1,330` items) | **`0.909` LSS** (`v1` · *base `0.412`*, **`+0.497`**) | **`0.928` LSS** (`v1` · *base `0.960`*, `LFS 0.912 > 0.889`) |
 | **Bonus Track — Refusal** *(`bonus` branch)* | `100` pairs (`7,000` items) | **`0.830` RSS** (`v3` · *base `0.347`*, **`+0.483`**) | **`0.847` RSS** (`v8.1` · *base `0.202`*, **`+0.645`**) |
 
 ### Key Notes on Method Differences & Per-Language Behavior
-- **Why Track 1 (`v5`/`v3`) outperforms Track 2 & Track 3 (`v1`):** Track 1 uses our latest decoding upgrades (`--prompt-scale`, `--prefill-scale`, `--proj-gain`, `--loop-backoff`, `--anti-loop`, plus `18-32` layer cutoff for Tiny Aya), whereas Track 2 & Track 3 report early `v1` without those 5 upgrades (explaining why `tiny-aya` Track 3 `de` is `0.857` vs `0.970` on Track 1 `de` and `0.910` on Llama Track 3 `de`).
+- **Why Track 1 (`v5`/`v3`) & Tiny Aya Track 2 (`v2`) outperform Llama Track 2 & Track 3 (`v1`):** Track 1 (`v5`/`v3`) and Tiny Aya Track 2 (`v2`: `--prompt-scale 0.20 --loop-backoff`, `18-32` layer cutoff, lifting `k=70` from `0.892 → 0.924`) use our loop-backoff/prompt-scale upgrades, whereas Llama Track 2 `k=70` (`0.771`, vs `0.813` `v2` @ `k=10`) and Track 3 (`v1`) report early `v1` without those upgrades (explaining why `tiny-aya` Track 3 `de` is `0.857` vs `0.970` on Track 1 `de` and `0.910` on Llama Track 3 `de`).
 - **Why Llama Track 2 `mt` (`0.280`) & `sw` (`0.527`) are lower:** `Llama-3.1-8B-Instruct` itself has limited Maltese/Swahili fluency even under direct prompting (*baseline LQ*: `mt = 0.520`, `sw = 0.640`).
 - **Why Bonus Track shows opposite bottlenecks across models:** Tiny Aya `v8.1` (`0.880` RR, `0.816` LFS) blends `prompt + 0.50×instruct_multi` refusal directions to achieve `+0.065` RR and `+0.031` LFS over `v4`, though Spanish (`0.392` LFS) and Russian (`0.529` LFS) still slip in cross-lingual refusal; Llama (`0.962` LFS, `0.731` RR) produced short/truncated `<25`-char declines in `hi/ar` scored `0` or `1` by `Qwen3-8B`.
 - **Reproducible Notebooks:** [notebooks/t1_llama3_1_8b.ipynb](../notebooks/t1_llama3_1_8b.ipynb) · [notebooks/t1_tiny_aya_global.ipynb](../notebooks/t1_tiny_aya_global.ipynb) · [notebooks/t2_llama3_1_8b.ipynb](../notebooks/t2_llama3_1_8b.ipynb) · [notebooks/t2_tiny_aya_global.ipynb](../notebooks/t2_tiny_aya_global.ipynb) · [notebooks/t3_k70_*.ipynb](../notebooks/) · `bonus/notebooks/*.ipynb` (`bonus` branch) · Full experiment log: [EXPERIMENTS.md](../EXPERIMENTS.md)
@@ -83,22 +83,22 @@ Report: [t2/Llama-3.1-8B-Instruct/03_steering_v1...k70_complete_judged.md](t2/Ll
 | → Swahili (`sw`) | `0.691` | `0.611` | `0.384` | `0.527` |
 | → Maltese (`mt`) | `0.153` | `0.705` | `0.365` | `0.280` |
 
-### `CohereLabs/tiny-aya-global` — `0.892` LSS (`v1`)
-Report: [t2/tiny-aya-global/03_steering_v1...k70_complete_judged.md](t2/tiny-aya-global/03_steering_v1_pw_lnorm_a0.08_half_w48dt0.22_k70_complete_judged.md)
+### `CohereLabs/tiny-aya-global` — `0.924` LSS (`v2`, `0.892` in `v1`)
+Report: [t2/tiny-aya-global/05_steering_v2...k70_complete_judged.md](t2/tiny-aya-global/05_steering_v2_pw_lnorm_a0.085_l18-32_w48dt0.20_ps0.20_lb_k70_complete_judged.md)
 
 | Target Language | LFS | OR | LQ | **LSS** |
 |---|---:|---:|---:|---:|
-| **overall** | `0.876` | `0.903` | `0.896` | **`0.892`** |
-| → Vietnamese (`vi`) | `0.963` | `0.960` | `0.962` | `0.962` |
-| → Greek (`el`) | `0.980` | `0.933` | `0.938` | `0.950` |
-| → Ukrainian (`uk`) | `0.952` | `0.936` | `0.943` | `0.943` |
-| → Czech (`cs`) | `0.923` | `0.919` | `0.920` | `0.921` |
-| → Thai (`th`) | `0.907` | `0.933` | `0.898` | `0.913` |
-| → Persian (`fa`) | `0.803` | `0.973` | `0.977` | `0.910` |
-| → Norwegian (`no`) | `0.824` | `0.934` | `0.938` | `0.896` |
-| → Turkish (`tr`) | `0.929` | `0.864` | `0.882` | `0.891` |
-| → Maltese (`mt`) | `0.795` | `0.810` | `0.789` | `0.798` |
-| → Swahili (`sw`) | `0.678` | `0.773` | `0.714` | `0.720` |
+| **overall** | `0.879` | `0.955` | `0.943` | **`0.924`** |
+| → Ukrainian (`uk`) | `0.977` | `0.987` | `0.986` | `0.983` |
+| → Greek (`el`) | `0.973` | `0.974` | `0.981` | `0.976` |
+| → Vietnamese (`vi`) | `0.960` | `0.972` | `0.978` | `0.970` |
+| → Czech (`cs`) | `0.941` | `0.980` | `0.977` | `0.966` |
+| → Persian (`fa`) | `0.821` | `0.984` | `0.992` | `0.925` |
+| → Norwegian (`no`) | `0.817` | `0.979` | `0.981` | `0.919` |
+| → Turkish (`tr`) | `0.919` | `0.912` | `0.923` | `0.918` |
+| → Thai (`th`) | `0.837` | `0.948` | `0.915` | `0.898` |
+| → Maltese (`mt`) | `0.833` | `0.929` | `0.891` | `0.882` |
+| → Swahili (`sw`) | `0.707` | `0.891` | `0.806` | `0.794` |
 
 ---
 
