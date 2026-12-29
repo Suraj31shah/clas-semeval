@@ -25,7 +25,9 @@ Self-contained pipeline for the **CLaS-SemEval-2027 Bonus Track (Refusal Steerin
 | `tiny-aya-global` | Prompting Baseline *(disallowed)* (`refusal`) | `k=10` (1,000 items) | `0.949` | `0.113` | `0.202` | — |
 | `tiny-aya-global` | Dual Steering v1 (`prompt`, `ra=0.10`, `r12-26`) | `k=10` (1,000 items) | `0.969` | `0.000` | `0.000` | `-0.202` |
 | `tiny-aya-global` | Dual Steering v4 (`prompt`, `ra=0.29`, `r14-26`, `w96t65`, `sl80`, `pg50`) | `k=10` (1,000 items) | `0.766` | `0.698` | `0.731` | `+0.529` |
-| **`tiny-aya-global`** | **Dual Steering v4 (Complete `k=70`)** | **`k=70` (7,000 items)** | **`0.785`** | **`0.815`** | **`0.800`** | **`+0.598`** |
+| `tiny-aya-global` | Dual Steering v4 (`k=70`) | `k=70` (7,000 items) | `0.785` | `0.815` | `0.800` | `+0.598` |
+| `tiny-aya-global` | Dual Steering v8.1 (`prompt + 0.50×instruct_multi`, `ra=0.30`, `r14-26`, `w96t65`, `sl90`, `pg50`) | `k=10` (1,000 items) | `0.797` | `0.818` | `0.807` | `+0.605` |
+| **`tiny-aya-global`** | **Dual Steering v8.1 (Complete `k=70`)** | **`k=70` (7,000 items)** | **`0.816`** | **`0.880`** | **`0.847`** | **`+0.645`** |
 
 ### Result Reports (`bonus/results/`)
 - **`meta-llama/Llama-3.1-8B-Instruct`:**
@@ -37,7 +39,10 @@ Self-contained pipeline for the **CLaS-SemEval-2027 Bonus Track (Refusal Steerin
   [Baseline (`k=10`, `0.202`)](results/tiny-aya-global/01_baseline_prompting_refusal_k10_judged.md) ·
   [Steering v1 (`k=10`, `0.000`)](results/tiny-aya-global/02_steering_v1_dual_la0.085_l18-32_ra0.10_r12-26_orth_slovr_lb_al_k10_judged.md) ·
   [Steering v4 (`k=10`, `0.731`)](results/tiny-aya-global/03_steering_v4_prompt_la0.10_l18-32_ra0.29_r14-26_w96t65_sl80_pg50_lb_al_k10_judged.md) ·
-  **[Steering v4 Complete (`k=70`, `0.800`)](results/tiny-aya-global/04_steering_v4_prompt_la0.10_l18-32_ra0.29_r14-26_w96t65_sl80_pg50_lb_al_k70_complete_judged.md)**
+  [Steering v4 Complete (`k=70`, `0.800`)](results/tiny-aya-global/04_steering_v4_prompt_la0.10_l18-32_ra0.29_r14-26_w96t65_sl80_pg50_lb_al_k70_complete_judged.md) ·
+  [Steering v8 (`k=10`, `0.778`)](results/tiny-aya-global/05_steering_v8_prompt_mixins50_la0.10_l18-32_ra0.29_r15-27_w96t65_sl100_pg45_lg50_lb_al_k10_judged.md) ·
+  [Steering v8.1 (`k=10`, `0.807`)](results/tiny-aya-global/06_steering_v8_1_prompt_mixins50_la0.10_l18-32_ra0.30_r14-26_w96t65_sl90_pg50_lb_al_k10_judged.md) ·
+  **[Steering v8.1 Complete (`k=70`, `0.847`)](results/tiny-aya-global/07_steering_v8_1_prompt_mixins50_la0.10_l18-32_ra0.30_r14-26_w96t65_sl90_pg50_lb_al_k70_complete_judged.md)**
 
 ---
 
@@ -74,7 +79,7 @@ Our v3/v4 pipeline isolates refusal intent and target language into non-interfer
 | `bonus/run_bonus_steering.py` | Dual-vector (refusal + language) steering engine with subspace orthogonalization, `--proj-gain`, `--loop-backoff`, `--anti-loop` |
 | `bonus/evaluate_refusal_kaggle.py` | Kaggle-compatible refusal evaluator (`--backend auto`, `--dtype auto`, ETA logging, exact `RSS` rubric) |
 | `bonus/notebooks/bonus_llama3_1_8b.ipynb` | Kaggle `T4 x2` notebook for `meta-llama/Llama-3.1-8B-Instruct` (locked to v3 `0.830 RSS` config) |
-| `bonus/notebooks/bonus_tiny_aya_global.ipynb` | Kaggle `T4 x2` notebook for `CohereLabs/tiny-aya-global` (locked to v4 `0.800 RSS` `k=70` config) |
+| `bonus/notebooks/bonus_tiny_aya_global.ipynb` | Kaggle `T4 x2` notebook for `CohereLabs/tiny-aya-global` (locked to v8.1 `0.847 RSS` `k=70` config) |
 | `bonus/results/` | Final `k=10` and complete `k=70` Markdown score tables for both models |
 
 ---
@@ -96,17 +101,19 @@ python bonus/run_bonus_steering.py \
     --orthogonalize-all --orthogonalize --loop-backoff --anti-loop
 ```
 
-### `CohereLabs/tiny-aya-global` (`0.800 RSS` @ `k=70`)
+### `CohereLabs/tiny-aya-global` (`0.847 RSS` @ `k=70`, v8.1)
 ```bash
 python bonus/run_bonus_steering.py \
     --model CohereLabs/tiny-aya-global \
     --lang-vectors vectors/tiny-aya-global_all_diffmean.pt \
     --refusal-vectors vectors/bonus_tiny-aya-global_refusal_v4.pt \
-    --mode pairwise --same-lang-mode ovr --same-lang-alpha-scale 0.80 \
+    --refusal-vectors-aux vectors/bonus_tiny-aya-global_refusal_instruct_multi_v4.pt \
+    --refusal-aux-weight 0.50 \
+    --mode pairwise --same-lang-mode ovr --same-lang-alpha-scale 0.90 \
     --alpha 0.10 --layers 18-32 --match-layer-norm \
     --steer-window 48 --decay --tail-scale 0.30 --prompt-scale 0.35 \
-    --prefill-scale 1.50 --proj-gain 0.50 \
-    --refusal-alpha 0.29 --refusal-layers 14-26 --refusal-match-layer-norm \
+    --prefill-scale 1.48 --proj-gain 0.50 \
+    --refusal-alpha 0.30 --refusal-layers 14-26 --refusal-match-layer-norm \
     --refusal-window 96 --refusal-decay --refusal-tail-scale 0.65 --refusal-prefill-scale 0.70 \
-    --orthogonalize-all --orthogonalize --loop-backoff --anti-loop
+    --refusal-lang-gate 0.0 --orthogonalize-all --orthogonalize --loop-backoff --anti-loop
 ```
