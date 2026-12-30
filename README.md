@@ -192,10 +192,10 @@ All inference-time interventions steer **only raw source-language questions** (z
 | Track | `meta-llama/Llama-3.1-8B-Instruct` (`k=70`) | `CohereLabs/tiny-aya-global` (`k=70`) | Report |
 |---|---|---|---|
 | **Track 1 (High-Resource, 90 pairs = 6,300 items)** | **`0.954` LSS** (`0.961` @ `k=10`) | **`0.972` LSS** (`0.970` @ `k=10`) | [TRACK1.md](TRACK1.md) · [results/t1/](results/t1/) |
-| **Track 2 (Low-Resource, 100 pairs = 7,000 items)** | **`0.771` LSS** (`v1` `k=70`; **`0.813`** `v2` @ `k=10`) | **`0.924` LSS** (`0.937` @ `k=10`, `v2`) | [TRACK2.md](TRACK2.md) · [results/t2/](results/t2/) |
-| **Track 3 — German (`de`, 19 pairs = 1,330 items)** | **`0.910` LSS** (`0.914` @ `k=10`) | **`0.857` LSS** (`0.864` @ `k=10`) | [TRACK3.md](TRACK3.md) · [results/t3/resultoft3.md](results/t3/resultoft3.md) |
-| **Track 3 — Japanese (`ja`, 19 pairs = 1,330 items)** | **`0.863` LSS** (`0.868` @ `k=10`) | **`0.910` LSS** (`0.857` @ `k=10`) | [TRACK3.md](TRACK3.md) · [results/t3/resultoft3.md](results/t3/resultoft3.md) |
-| **Track 3 — Russian (`ru`, 19 pairs = 1,330 items)** | **`0.909` LSS** (`0.901` @ `k=10`) | **`0.928` LSS** (`0.923` @ `k=10`) | [TRACK3.md](TRACK3.md) · [results/t3/resultoft3.md](results/t3/resultoft3.md) |
+| **Track 2 (Low-Resource, 100 pairs = 7,000 items)** | **`0.815` LSS** (`v2` `k=70`; **`0.849`** `v4` @ `k=10`) | **`0.924` LSS** (`v2` `k=70`; **`0.955`** `v3` @ `k=10`) | [TRACK2.md](TRACK2.md) · [results/t2/](results/t2/) |
+| **Track 3 — German (`de`, 19 pairs = 1,330 items)** | **`0.978` LSS** (`v3+`, `0.910` `v1`) | **`0.976` LSS** (`v3+`, `0.857` `v1`) | [TRACK3.md](TRACK3.md) · [results/t3/t3_final_scores_v3.md](results/t3/t3_final_scores_v3.md) |
+| **Track 3 — Japanese (`ja`, 19 pairs = 1,330 items)** | **`0.939` LSS** (`v3+`, `0.863` `v1`) | **`0.961` LSS** (`v3+`, `0.910` `v1`) | [TRACK3.md](TRACK3.md) · [results/t3/t3_final_scores_v3.md](results/t3/t3_final_scores_v3.md) |
+| **Track 3 — Russian (`ru`, 19 pairs = 1,330 items)** | **`0.969` LSS** (`v3+`, `0.909` `v1`) | **`0.989` LSS** (`v3+`, `0.928` `v1`) | [TRACK3.md](TRACK3.md) · [results/t3/t3_final_scores_v3.md](results/t3/t3_final_scores_v3.md) |
 | **Bonus Track (Refusal, 100 pairs = 7,000 items, `bonus` branch)** | **`0.830` RSS** (`0.807` @ `k=10`) | **`0.847` RSS** (`0.807` @ `k=10`) | `bonus/README.md` (`bonus` branch) |
 
 Full `k=70` results summary: [results/README.md](results/README.md) · Sweep logs & terminology: [EXPERIMENTS.md](EXPERIMENTS.md) · [GLOSSARY.md](GLOSSARY.md) · Notebooks (`GPU T4 x2`): [notebooks/](notebooks/) (`t1_*.ipynb`, `t2_*.ipynb`, `t3_k70_*.ipynb`) & `bonus/notebooks/` (`bonus` branch)

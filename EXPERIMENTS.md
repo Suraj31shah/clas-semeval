@@ -413,9 +413,11 @@ For detailed Track reports, see:
 
 ---
 
-#### 8. Steering v2 (`pw_lnorm_a0.10_l16-25_w48dt0.20_ps0.30_lb`, `k=10`) & v3 SafeBackoff Ablation (`origin/ansh-work`)
+#### 8. Steering v2 (`pw_lnorm_a0.10_l16-25_w48dt0.20_ps0.30_lb`, `k=10` & Complete `k=70`), v3 SafeBackoff, & v4 (`k=10`) (`origin/ansh-work`)
 - **`v2` (`--tail-scale 0.20 --prompt-scale 0.30 --loop-backoff`, `k=10`):** `LFS=0.781`, `OR=0.872`, `LQ=0.793`, **`LSS=0.813`** (`+0.052` over `v1` `0.761`, `+0.111` over prompting; `th: 0.645→0.902`, `el: 0.587→0.784`, `no: 0.940→0.970`, `sw: 0.430→0.488`).
-- **`v3` (`SafeBackoff` `warmup_steps=20, loop_floor=0.15`, `k=10`):** `LFS=0.817`, `OR=0.840`, `LQ=0.768`, `LSS=0.807` (highest `LFS`, `el: 0.690→0.910`, `th: 0.810→0.880`, but `loop_floor=0.15` kept partial loops alive, slightly lowering `OR`/`LQ`; `v2` `0.813` remains best).
+- **`v2` (`k=70` Complete, 7,000 items, `Part 1=0.840, Part 2=0.833, Part 3=0.783, Part 4=0.803`):** `LFS=0.787`, `OR=0.861`, `LQ=0.800`, **`LSS=0.815`** (`+0.044` vs `v1 k=70` `0.771`; **10/10 targets improved**: `th +0.231`, `el +0.110`, `mt +0.067`, `sw +0.047`; `vi 0.978`, `cs 0.955`, `no 0.942`).
+- **`v3` (`SafeBackoff` `warmup_steps=20, loop_floor=0.15`, `k=10`):** `LFS=0.817`, `OR=0.840`, `LQ=0.768`, `LSS=0.807` (highest `LFS`, `el: 0.690→0.910`, `th: 0.810→0.880`, but `loop_floor=0.15` kept partial loops alive, slightly lowering `OR`/`LQ`).
+- **`v4` (`+ --prefill-scale 1.35 --proj-gain 0.40 --anti-loop`, `k=10`):** `LFS=0.793`, `OR=0.928`, `LQ=0.838`, **`LSS=0.849`** (`+0.036` vs `v2 k=10`; `sw: 0.488→0.663`, `el: 0.784→0.857`, `vi 0.993`, `cs 0.987`).
 
 ---
 
@@ -491,6 +493,12 @@ For detailed Track reports, see:
 
 ---
 
+#### 6. Steering v3 (`pw_lnorm_a0.085_l18-32_w48dt0.22_ps0.25_pfs1.30_pg0.40_lb_al`, `k=10`, `origin/ansh-work`)
+- **Method:** `--mode pairwise --alpha 0.085 --layers 18-32 --match-layer-norm --steer-window 48 --decay --tail-scale 0.22 --prompt-scale 0.25 --prefill-scale 1.30 --proj-gain 0.40 --loop-backoff --anti-loop`.
+- **`v3` (`k=10`, 1,000 items):** `LFS=0.918`, `OR=0.982`, `LQ=0.969`, **`LSS=0.955`** (`+0.018` vs `v2 k=10` `0.937`; `uk 0.997`, `fa 0.993`, `el 0.990`, `vi 0.988`, `cs 0.971`, `tr 0.967`, `mt 0.952`, `th 0.943`, `no 0.914`, `sw 0.823`).
+
+---
+
 ## Track 3: Full Multi-Language Steering (19 sources → `ja`, `de`, `ru`)
 
 ### Model 1: `meta-llama/Llama-3.1-8B-Instruct`
@@ -547,6 +555,15 @@ For detailed Track reports, see:
 
 ---
 
+#### 5. Final `v3+` Evaluation — Full 57-Pair Track 3 (`k=70`, `t3_final_scores_v3.md`)
+- **Upgrades:** `--prompt-scale 0.35`, `--prefill-scale 1.50–1.55`, `--proj-gain 0.45`, sibling contrast (`zh` `β=0.15` for `ja`; `uk` `β=0.35` for `ru`), `--loop-backoff`, and 8-gram `--anti-loop`:
+  - → **German (`de`, `llama_v3_strong`):** `LFS=0.986`, `OR=0.979`, `LQ=0.969`, **`LSS=0.978`** (`+0.068` vs `v1`, `0` true loops).
+  - → **Japanese (`ja`, `llama_v3_str_sibzh15`):** `LFS=0.940`, `OR=0.955`, `LQ=0.923`, **`LSS=0.939`** (`+0.076` vs `v1`).
+  - → **Russian (`ru`, `llama_v3_str_sibuk35`):** `LFS=0.985`, `OR=0.961`, `LQ=0.962`, **`LSS=0.969`** (`+0.060` vs `v1`).
+  - **3-Target Average:** **`0.962` LSS** (`4/3,990` true loops; `th_to_{de,ja,ru}` recovered from `0.062/0.549/0.100` → **`0.843/0.877/0.890`**).
+
+---
+
 ### Model 2: `CohereLabs/tiny-aya-global`
 
 #### 1. Reference Baselines (Prompting — not eligible for official submission)
@@ -598,6 +615,15 @@ For detailed Track reports, see:
 | → **Russian (`ru`)** | 19 | 1,330 | **`0.912`** | `0.934` | `0.938` | **`0.928`** | `0.923` | `0.960` |
 
 - **Highlights (`k=70` vs `k=10` & Llama `k=70`):** Across all 3,990 items, Japanese jumped **`+0.053` LSS (`0.857 → 0.910`)** and Russian improved to **`0.928` LSS**, giving `tiny-aya-global` the lead over `Llama-3.1` `k=70` on both **Russian (`0.928` vs `0.909`)** and **Japanese (`0.910` vs `0.863`)**, while beating even its own prompting baseline on `LFS` for both Japanese (`0.884` vs `0.811`) and Russian (`0.912` vs `0.889`).
+
+---
+
+#### 5. Final `v3+` Evaluation — Full 57-Pair Track 3 (`k=70`, `t3_final_scores_v3.md`)
+- **Upgrades:** `--layers 18-32`, `--alpha 0.085–0.090`, `--prompt-scale 0.25–0.30`, `--prefill-scale 1.30–1.40`, `--proj-gain 0.40–0.45`, sibling contrast (`zh` `β=0.18` for `ja`; `uk` `β=0.28` for `ru`), `--loop-backoff`, and 8-gram `--anti-loop`:
+  - → **German (`de`, `aya_t1v3_strong`):** `LFS=0.957`, `OR=0.984`, `LQ=0.987`, **`LSS=0.976`** (`+0.119` vs `v1`).
+  - → **Japanese (`ja`, `aya_v3_a090_sibzh18`):** `LFS=0.919`, `OR=0.979`, `LQ=0.989`, **`LSS=0.961`** (`+0.051` vs `v1`).
+  - → **Russian (`ru`, `aya_v3_sibuk28`):** `LFS=0.986`, `OR=0.988`, `LQ=0.992`, **`LSS=0.989`** (`+0.061` vs `v1`).
+  - **3-Target Average:** **`0.975` LSS** (`zh_to_de: 0.414→0.922`, `hi_to_ru: 0.643→0.974`).
 
 ---
 

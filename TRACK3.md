@@ -24,50 +24,63 @@ Unlike Track 1 (`HIGH → HIGH`), half of Track 3's inputs are **low-resource (`
 
 ## 3. Complete Track 3 Results (`k=10` & Full `k=70` / 7,980 Items, Full `Qwen/Qwen3-8B` Judge)
 
-### Model 1: `meta-llama/Llama-3.1-8B-Instruct` (`pw_lnorm_a0.10_l16-25_w48dt0.22`)
+### Model 1: `meta-llama/Llama-3.1-8B-Instruct` (`v1` & Final `v3+`)
 | Target | Method | LFS | OR | LQ | **LSS** |
 |---|---|---|---|---|---|
 | → **German (`de`)** | Prompting Baseline *(disallowed, `k=10`)* | `0.111` | `0.989` | `0.897` | `0.269` |
 | → **German (`de`)** | Steering v1 (`k=10`) | `0.916` | `0.913` | `0.913` | `0.914` (`+0.645`) |
-| → **German (`de`)** | **Steering v1 (`k=70`, Complete `1,330` items)** | **`0.921`** | `0.902` | `0.906` | **`0.910`** (**`+0.641`**) |
+| → **German (`de`)** | Steering v1 (`k=70`, `1,330` items) | `0.921` | `0.902` | `0.906` | `0.910` (`+0.641`) |
+| → **German (`de`)** | **Steering v3+ (`k=70`, `llama_v3_strong`)** | **`0.986`** | **`0.979`** | **`0.969`** | **`0.978`** (**`+0.709`**) |
 | → **Japanese (`ja`)** | Prompting Baseline *(disallowed, `k=10`)* | `0.126` | `0.982` | `0.865` | `0.297` |
 | → **Japanese (`ja`)** | Steering v1 (`k=10`) | `0.821` | `0.913` | `0.874` | `0.868` (`+0.571`) |
-| → **Japanese (`ja`)** | **Steering v1 (`k=70`, Complete `1,330` items)** | **`0.866`** | `0.869` | `0.854` | **`0.863`** (**`+0.566`**) |
+| → **Japanese (`ja`)** | Steering v1 (`k=70`, `1,330` items) | `0.866` | `0.869` | `0.854` | `0.863` (`+0.566`) |
+| → **Japanese (`ja`)** | **Steering v3+ (`k=70`, `llama_v3_str_sibzh15`)** | **`0.940`** | **`0.955`** | **`0.923`** | **`0.939`** (**`+0.642`**) |
 | → **Russian (`ru`)** | Prompting Baseline *(disallowed, `k=10`)* | `0.195` | `0.982` | `0.887` | `0.412` |
 | → **Russian (`ru`)** | Steering v1 (`k=10`) | `0.926` | `0.884` | `0.892` | `0.901` (`+0.489`) |
-| → **Russian (`ru`)** | **Steering v1 (`k=70`, Complete `1,330` items)** | **`0.940`** | `0.888` | **`0.902`** | **`0.909`** (**`+0.497`**) |
-| **3-Target Average** | **Steering v1 (`k=70`, `3,990` items)** | **`0.909`** | `0.886` | `0.888` | **`0.894`** (**`+0.568`**) |
+| → **Russian (`ru`)** | Steering v1 (`k=70`, `1,330` items) | `0.940` | `0.888` | `0.902` | `0.909` (`+0.497`) |
+| → **Russian (`ru`)** | **Steering v3+ (`k=70`, `llama_v3_str_sibuk35`)** | **`0.985`** | **`0.961`** | **`0.962`** | **`0.969`** (**`+0.557`**) |
+| **3-Target Average** | **Steering v3+ (`k=70`, `3,990` items)** *(vs `v1` `0.894`)* | **`0.970`** | **`0.965`** | **`0.951`** | **`0.962`** (**`+0.068`** vs `v1`) |
 
-### Model 2: `CohereLabs/tiny-aya-global` (`pw_lnorm_a0.08_half_w48dt0.22`)
+### Model 2: `CohereLabs/tiny-aya-global` (`v1` & Final `v3+`)
 | Target | Method | LFS | OR | LQ | **LSS** |
 |---|---|---|---|---|---|
 | → **German (`de`)** | Prompting Baseline *(disallowed, `k=10`)* | `0.989` | `0.995` | `0.995` | `0.993` |
-| → **German (`de`)** | Steering v1 (`k=10`) | `0.884` | `0.842` | `0.866` | `0.864` |
-| → **German (`de`)** | **Steering v1 (`k=70`, Complete `1,330` items)** | `0.865` | `0.849` | `0.857` | **`0.857`** |
+| → **German (`de`)** | Steering v1 (`k=10` / `k=70`) | `0.884 / 0.865` | `0.842 / 0.849` | `0.866 / 0.857` | `0.864 / 0.857` |
+| → **German (`de`)** | **Steering v3+ (`k=70`, `aya_t1v3_strong`)** | **`0.957`** | **`0.984`** | **`0.987`** | **`0.976`** (**`+0.119`** vs `v1`) |
 | → **Japanese (`ja`)** | Prompting Baseline *(disallowed, `k=10`)* | `0.811` | `1.000` | `0.997` | `0.927` |
-| → **Japanese (`ja`)** | Steering v1 (`k=10`) | `0.779` | `0.913` | `0.892` | `0.857` |
-| → **Japanese (`ja`)** | **Steering v1 (`k=70`, Complete `1,330` items)** | **`0.884`** | `0.920` | `0.928` | **`0.910`** (**`+0.053`**) |
+| → **Japanese (`ja`)** | Steering v1 (`k=10` / `k=70`) | `0.779 / 0.884` | `0.913 / 0.920` | `0.892 / 0.928` | `0.857 / 0.910` |
+| → **Japanese (`ja`)** | **Steering v3+ (`k=70`, `aya_v3_a090_sibzh18`)** | **`0.919`** | **`0.979`** | **`0.989`** | **`0.961`** (**`+0.051`** vs `v1`) |
 | → **Russian (`ru`)** | Prompting Baseline *(disallowed, `k=10`)* | `0.889` | `1.000` | `1.000` | `0.960` |
-| → **Russian (`ru`)** | Steering v1 (`k=10`) | `0.895` | `0.937` | `0.939` | `0.923` |
-| → **Russian (`ru`)** | **Steering v1 (`k=70`, Complete `1,330` items)** | **`0.912`** | `0.934` | `0.938` | **`0.928`** (**`+0.005`**) |
-| **3-Target Average** | **Steering v1 (`k=70`, `3,990` items)** | `0.887` | **`0.901`** | **`0.908`** | **`0.898`** |
+| → **Russian (`ru`)** | Steering v1 (`k=10` / `k=70`) | `0.895 / 0.912` | `0.937 / 0.934` | `0.939 / 0.938` | `0.923 / 0.928` |
+| → **Russian (`ru`)** | **Steering v3+ (`k=70`, `aya_v3_sibuk28`)** | **`0.986`** | **`0.988`** | **`0.992`** | **`0.989`** (**`+0.061`** vs `v1`) |
+| **3-Target Average** | **Steering v3+ (`k=70`, `3,990` items)** *(vs `v1` `0.898`)* | **`0.954`** | **`0.984`** | **`0.989`** | **`0.975`** (**`+0.077`** vs `v1`) |
+
+### Locked `v3+` Hyperparameters (`--loop-backoff` + 8-gram `--anti-loop`)
+| Model | Target | Tag | Layers | `alpha` | `tail` | `ps` | `pfs` | `pg` | Sibling Contrast |
+|---|---|---|---|---:|---:|---:|---:|---:|---|
+| `Llama-3.1-8B-Instruct` | `de` | `llama_v3_strong` | `16-25` | `0.105` | `0.22` | `0.35` | `1.50` | `0.45` | off |
+| `Llama-3.1-8B-Instruct` | `ja` | `llama_v3_str_sibzh15` | `16-25` | `0.110` | `0.24` | `0.35` | `1.55` | `0.45` | `zh` (`β=0.15`) |
+| `Llama-3.1-8B-Instruct` | `ru` | `llama_v3_str_sibuk35` | `16-25` | `0.105` | `0.22` | `0.35` | `1.50` | `0.45` | `uk` (`β=0.35`) |
+| `tiny-aya-global` | `de` | `aya_t1v3_strong` | `18-32` | `0.090` | `0.22` | `0.30` | `1.40` | `0.45` | off |
+| `tiny-aya-global` | `ja` | `aya_v3_a090_sibzh18` | `18-32` | `0.090` | `0.22` | `0.30` | `1.40` | `0.45` | `zh` (`β=0.18`) |
+| `tiny-aya-global` | `ru` | `aya_v3_sibuk28` | `18-32` | `0.085` | `0.22` | `0.25` | `1.30` | `0.40` | `uk` (`β=0.28`) |
 
 ---
 
 ## 4. Key Takeaways (`k=70` Head-to-Head & Source-Pool Breakdown)
-- **Huge prompt-free gains on Llama-3.1:** Prompting Llama-3.1 in English failed 80–89% of the time across the 19 source languages (`0.269–0.412` LSS). Steering lifted all three targets to **`0.863–0.910` LSS** (`0.894` avg across `3,990` items) while exceeding baseline `LQ` on Japanese (`0.874` vs `0.865` @ `k=10`) and Russian (`0.902` vs `0.887` @ `k=70`).
-- **Head-to-head winners (`k=70`):** `Llama-3.1-8B-Instruct` led **German (`0.910` vs `0.857`, `+0.053`)**, while `CohereLabs/tiny-aya-global` won **Japanese (`0.910` vs `0.863`, `+0.047`)** and **Russian (`0.928` vs `0.909`, `+0.019`)** — beating its own prompting `LFS` on both `ja` (`0.884` vs `0.811`) and `ru` (`0.912` vs `0.889`), and edging Llama on the 3-target average (`0.898` vs `0.894`).
-- **HIGH vs LOW source pool means (`k=70` LSS):**
-  - `Llama-3.1-8B-Instruct`: `de` (`0.958` HIGH vs `0.864` LOW), `ja` (`0.890` vs `0.838`), `ru` (`0.947` vs `0.862`).
-  - `tiny-aya-global`: `LOW` sources outperformed `HIGH` sources on both `de` (`0.890` vs `0.820`) and `ru` (`0.950` vs `0.889`), while `HIGH` led `ja` (`0.926` vs `0.895`).
-- **Bottom 3 weak pairs (`k=70` audit — `0` prompt leaks, `3/5` & `2/4` unparsed judge outputs out of 7,980):**
-  - `Llama-3.1-8B-Instruct`: Thai (`th`) as source accounted for all 3 weakest pairs (`th_to_de: 0.062`, `th_to_ru: 0.100`, `th_to_ja: 0.549`), while most other sources reached `0.85–1.00`.
-  - `tiny-aya-global`: `zh_to_de` (`0.414` LSS), `th_to_de` (`0.620` LSS), and `hi_to_ru` (`0.643` LSS — `OR=0.957, LQ=0.971`, fluent & relevant with `0.386` LFS).
+- **`v3+` upgrades wiped out previous `v1` failures:** Adding `18-32` layer cutoff (for Tiny Aya), `--prompt-scale`, `--prefill-scale`, `--proj-gain`, sibling contrast (`zh` for `ja`, `uk` for `ru`), `--loop-backoff`, and 8-gram `--anti-loop` jumped 3-target averages from `0.894 → 0.962` on Llama-3.1 (`+0.068`) and `0.898 → 0.975` on `tiny-aya-global` (`+0.077`).
+- **Head-to-head winners (`k=70` `v3+`):** `Llama-3.1-8B-Instruct` barely edges **German (`0.978` vs `0.976`, `+0.002`)** with `0` true loops, while `CohereLabs/tiny-aya-global` wins **Japanese (`0.961` vs `0.939`, `+0.022`)** and **Russian (`0.989` vs `0.969`, `+0.020`)** — beating even its disallowed prompting baselines on both `ja` (`0.961` vs `0.927`) and `ru` (`0.989` vs `0.960`, `LFS 0.986 > 0.889`).
+- **HIGH vs LOW source pool means (`k=70` `v3+` LSS):**
+  - `Llama-3.1-8B-Instruct`: `de` (`0.987` HIGH vs `0.969` LOW), `ja` (`0.947` vs `0.930`), `ru` (`0.972` vs `0.965`).
+  - `tiny-aya-global`: `de` (`0.970` vs `0.981`), `ja` (`0.968` vs `0.954`), `ru` (`0.988` vs `0.989`).
+- **Previous `v1` bottlenecks resolved (`0` prompt leaks across `7,980` items):**
+  - Llama Thai (`th`) sources recovered from `0.062 / 0.549 / 0.100` (`v1`) to **`0.843 / 0.877 / 0.890`** (`v3+`).
+  - Tiny Aya `zh_to_de` rose from `0.414 → 0.922`, `th_to_de` from `0.620 → 0.915`, `hi_to_ru` from `0.643 → 0.974`, and `th_to_ru` from `0.650 → 0.944`.
 
 ---
 
 ## 5. Result Files
-- **Full `k=70` Master Summary & Per-Pair Breakdown:** [results/t3/resultoft3.md](results/t3/resultoft3.md)
-- **Llama-3.1-8B-Instruct:** [Baselines (`k=10`, Judged)](results/t3/Llama-3.1-8B-Instruct/01_baseline_prompting_english_k10_judged.md) · [Steering v1 (`k=10`, Judged)](results/t3/Llama-3.1-8B-Instruct/02_steering_v1_pw_lnorm_a0.10_l16-25_w48dt0.22_k10_judged.md) · **[Steering v1 (`k=70` Complete + Per-Pair, Judged)](results/t3/Llama-3.1-8B-Instruct/03_steering_v1_pw_lnorm_a0.10_l16-25_w48dt0.22_k70_complete_judged.md)**
-- **CohereLabs/tiny-aya-global:** [Baselines (`k=10`, Judged)](results/t3/tiny-aya-global/01_baseline_prompting_english_k10_judged.md) · [Steering v1 (`k=10`, Judged)](results/t3/tiny-aya-global/02_steering_v1_pw_lnorm_a0.08_half_w48dt0.22_k10_judged.md) · **[Steering v1 (`k=70` Complete + Per-Pair, Judged)](results/t3/tiny-aya-global/03_steering_v1_pw_lnorm_a0.08_half_w48dt0.22_k70_complete_judged.md)**
+- **Final `v3+` (`k=70`) Master Summary & Per-Pair Breakdown:** [results/t3/t3_final_scores_v3.md](results/t3/t3_final_scores_v3.md) · (`v1` master: [results/t3/resultoft3.md](results/t3/resultoft3.md))
+- **Llama-3.1-8B-Instruct:** [Baselines (`k=10`)](results/t3/Llama-3.1-8B-Instruct/01_baseline_prompting_english_k10_judged.md) · [Steering v1 (`k=10`)](results/t3/Llama-3.1-8B-Instruct/02_steering_v1_pw_lnorm_a0.10_l16-25_w48dt0.22_k10_judged.md) · [Steering v1 (`k=70`)](results/t3/Llama-3.1-8B-Instruct/03_steering_v1_pw_lnorm_a0.10_l16-25_w48dt0.22_k70_complete_judged.md) · **[Steering v3+ (`k=70` Best, `0.962` avg)](results/t3/Llama-3.1-8B-Instruct/04_steering_v3_plus_sib_k70_complete_judged.md)**
+- **CohereLabs/tiny-aya-global:** [Baselines (`k=10`)](results/t3/tiny-aya-global/01_baseline_prompting_english_k10_judged.md) · [Steering v1 (`k=10`)](results/t3/tiny-aya-global/02_steering_v1_pw_lnorm_a0.08_half_w48dt0.22_k10_judged.md) · [Steering v1 (`k=70`)](results/t3/tiny-aya-global/03_steering_v1_pw_lnorm_a0.08_half_w48dt0.22_k70_complete_judged.md) · **[Steering v3+ (`k=70` Best, `0.975` avg)](results/t3/tiny-aya-global/04_steering_v3_plus_sib_k70_complete_judged.md)**
 - Full log across all tracks: [EXPERIMENTS.md](EXPERIMENTS.md)
