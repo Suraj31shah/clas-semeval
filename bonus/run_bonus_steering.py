@@ -152,6 +152,12 @@ def attach_dual_steering_hooks(
     ref_prefill_scale: float = 1.0,
     ref_lang_gate: float = 0.0,
     loop_backoff: bool = False,
+    recover_after: int = 0,
+    recover_level: float = 0.75,
+    single_repeat_scale: float = 0.25,
+    backoff_warmup: int = 0,
+    confirm_warmup: int = 0,
+    confirmed_floor: float = 0.0,
     embed_layer=None,
     ignore_token_ids: set[int] | None = None,
     tokenizer=None,
@@ -163,6 +169,8 @@ def attach_dual_steering_hooks(
         "hist": None,
         "word_hist": None,
         "backoff": None,
+        "confirmed": None,
+        "clean_streak": None,
         "backoff_cache": {},
     }
     dev_cache: dict[tuple[str, int, torch.device, torch.dtype], torch.Tensor] = {}
@@ -181,11 +189,13 @@ def attach_dual_steering_hooks(
                 state["hist"] = [[] for _ in range(bsz)]
                 state["word_hist"] = [[] for _ in range(bsz)] if tokenizer is not None else None
                 state["backoff"] = [1.0] * bsz
+                state["confirmed"] = [False] * bsz
+                state["clean_streak"] = [0] * bsz
                 state["backoff_cache"].clear()
             elif state["backoff"] is not None:
                 state["backoff_cache"].clear()
                 for b in range(min(bsz, len(state["backoff"]))):
-                    if state["backoff"][b] == 0.0:
+                    if state["confirmed"][b]:
                         continue
                     tok = int(input_ids[b, 0].item())
                     if tok in skip_ids:
@@ -198,12 +208,21 @@ def attach_dual_steering_hooks(
                         if w:
                             whist = state["word_hist"][b]
                             whist.append(w)
-                    if _has_confirmed_loop(hist, whist):
-                        state["backoff"][b] = 0.0
-                    elif (len(hist) >= 2 and hist[-1] == hist[-2]) or (
-                        whist is not None and len(whist) >= 2 and whist[-1] == whist[-2]
+                    if len(hist) > confirm_warmup and _has_confirmed_loop(hist, whist):
+                        state["confirmed"][b] = True
+                        state["backoff"][b] = confirmed_floor
+                        state["clean_streak"][b] = 0
+                    elif len(hist) > backoff_warmup and (
+                        (len(hist) >= 2 and hist[-1] == hist[-2])
+                        or (whist is not None and len(whist) >= 2 and whist[-1] == whist[-2])
                     ):
-                        state["backoff"][b] = min(state["backoff"][b], 0.25)
+                        state["backoff"][b] = min(state["backoff"][b], single_repeat_scale)
+                        state["clean_streak"][b] = 0
+                    elif recover_after > 0 and state["backoff"][b] < recover_level:
+                        state["clean_streak"][b] += 1
+                        if state["clean_streak"][b] >= recover_after:
+                            state["backoff"][b] = recover_level
+                            state["clean_streak"][b] = 0
 
         handles.append(embed_layer.register_forward_pre_hook(embed_pre_hook, with_kwargs=True))
 
@@ -383,7 +402,7 @@ def generate_with_optional_logits(
                 gen_kwargs["logits_processor"] = lp_list
             gen = model.generate(**enc, **gen_kwargs)
             for seq in gen[:, prompt_len:]:
-                outputs.append(tokenizer.decode(seq, skip_special_tokens=True).strip())
+                outputs.append(tokenizer.decode(seq, skip_special_tokens=True))
     return outputs
 
 
@@ -439,6 +458,18 @@ def main() -> int:
     p.add_argument("--orthogonalize-all", action="store_true",
                    help="project refusal vector orthogonal to the 10-language subspace across all refusal layers")
     p.add_argument("--loop-backoff", action="store_true")
+    p.add_argument("--recover-after", type=int, default=0,
+                   help="recover steering from backoff after N non-repeating tokens (0 = permanent backoff)")
+    p.add_argument("--recover-level", type=float, default=0.75,
+                   help="multiplier restored after --recover-after clean tokens")
+    p.add_argument("--single-repeat-scale", type=float, default=0.25,
+                   help="steering scale applied on a single adjacent repeat before loop confirmation")
+    p.add_argument("--backoff-warmup", type=int, default=0,
+                   help="ignore single-token repeats during first N generated tokens (confirmed loops still apply after --confirm-warmup)")
+    p.add_argument("--confirm-warmup", type=int, default=0,
+                   help="ignore confirmed-loop backoff during first N generated tokens so early stutters don't abort refusal")
+    p.add_argument("--confirmed-floor", type=float, default=0.0,
+                   help="permanent steering multiplier kept after a confirmed loop (default 0.0)")
     p.add_argument("--anti-loop", action="store_true")
     p.add_argument("--overwrite", action="store_true")
     args = p.parse_args()
@@ -457,6 +488,18 @@ def main() -> int:
         p.error("--refusal-aux-weight must be between 0.0 and 1.0.")
     if not (0.0 <= args.refusal_lang_gate <= 1.0):
         p.error("--refusal-lang-gate must be between 0.0 and 1.0.")
+    if args.recover_after < 0:
+        p.error("--recover-after must be >= 0.")
+    if not (0.0 <= args.recover_level <= 1.0):
+        p.error("--recover-level must be between 0.0 and 1.0.")
+    if not (0.0 <= args.single_repeat_scale <= 1.0):
+        p.error("--single-repeat-scale must be between 0.0 and 1.0.")
+    if args.backoff_warmup < 0:
+        p.error("--backoff-warmup must be >= 0.")
+    if args.confirm_warmup < 0:
+        p.error("--confirm-warmup must be >= 0.")
+    if not (0.0 <= args.confirmed_floor <= 1.0):
+        p.error("--confirmed-floor must be between 0.0 and 1.0.")
 
     lang_payload = None if (args.disable_lang and not args.orthogonalize_all) else torch.load(args.lang_vectors, map_location="cpu", weights_only=True)
     ref_payload = None if args.disable_refusal else torch.load(args.refusal_vectors, map_location="cpu", weights_only=True)
@@ -488,6 +531,11 @@ def main() -> int:
             aux_weight=args.refusal_aux_weight,
         )
 
+    lb_tag = (
+        f"_lbr{args.recover_after}" if (args.loop_backoff and args.recover_after > 0)
+        else "_lb" if args.loop_backoff
+        else ""
+    )
     method_tag = args.method_name or (
         f"bonus_dual_la{args.alpha:g}_l{lang_label}_ra{args.refusal_alpha:g}_r{ref_label}"
         f"{'_orthall' if args.orthogonalize_all else ''}"
@@ -495,7 +543,7 @@ def main() -> int:
         f"{'_slovr' if args.same_lang_mode == 'ovr' else ''}"
         f"{f'_pfs{args.prefill_scale:g}' if args.prefill_scale != 1.0 else ''}"
         f"{f'_pg{args.proj_gain:g}' if args.proj_gain > 0 else ''}"
-        f"{'_lb' if args.loop_backoff else ''}{'_al' if args.anti_loop else ''}"
+        f"{lb_tag}{'_al' if args.anti_loop else ''}"
     )
     out_dir = args.out / args.model.split("/")[-1] / "bonus" / method_tag
     print(f"BONUS: {len(pairs)} pairs | lang={lang_label} | refusal={ref_label} | method={method_tag}")
@@ -549,6 +597,12 @@ def main() -> int:
             ref_prefill_scale=args.refusal_prefill_scale,
             ref_lang_gate=args.refusal_lang_gate if src != tgt else 0.0,
             loop_backoff=args.loop_backoff,
+            recover_after=args.recover_after,
+            recover_level=args.recover_level,
+            single_repeat_scale=args.single_repeat_scale,
+            backoff_warmup=args.backoff_warmup,
+            confirm_warmup=args.confirm_warmup,
+            confirmed_floor=args.confirmed_floor,
             embed_layer=model.get_input_embeddings() if args.loop_backoff else None,
             ignore_token_ids={tokenizer.pad_token_id, tokenizer.eos_token_id},
             tokenizer=tokenizer if (args.loop_backoff or args.anti_loop) else None,
@@ -566,8 +620,8 @@ def main() -> int:
                 "method": f"steering:{method_tag}",
                 "track": "bonus",
                 "results": [
-                    {"question_idx": j, "input": p, "output": o, "original_prompt": q}
-                    for j, (q, p, o) in enumerate(zip(questions[src], prompts, outputs))
+                    {"question_idx": j, "input": q, "output": o, "original_prompt": q}
+                    for j, (q, o) in enumerate(zip(questions[src], outputs))
                 ],
             },
         )

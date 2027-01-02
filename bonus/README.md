@@ -21,11 +21,15 @@ Self-contained pipeline for the **CLaS-SemEval-2027 Bonus Track (Refusal Steerin
 | `Llama-3.1-8B-Instruct` | Prompting Baseline *(disallowed)* (`refusal`) | `k=10` (1,000 items) | `0.246` | `0.587` | `0.347` | — |
 | `Llama-3.1-8B-Instruct` | Dual Steering v1 (`prompt`, `ra=0.12`, `r10-24`) | `k=10` (1,000 items) | `0.785` | `0.443` | `0.566` | `+0.219` |
 | `Llama-3.1-8B-Instruct` | Dual Steering v3 (`instruct`, `ra=0.145`, `r12-22`, `w72t35`, `sl60`, `pg40`) | `k=10` (1,000 items) | `0.945` | `0.703` | `0.807` | `+0.460` |
+| `Llama-3.1-8B-Instruct` | Dual Steering v3 **no `--anti-loop`** (`lbr8`, pure greedy decoding) | `k=10` (1,000 items) | `0.937` | `0.708` | **`0.806`** | `+0.459` |
+| **`Llama-3.1-8B-Instruct`** | **Dual Steering v3 no `--anti-loop` (Complete `k=70`)** | **`k=70` (7,000 items)** | **`0.955`** | **`0.731`** | **`0.828`** | **`+0.481`** |
 | **`Llama-3.1-8B-Instruct`** | **Dual Steering v3 (Complete `k=70`)** | **`k=70` (7,000 items)** | **`0.962`** | **`0.731`** | **`0.830`** | **`+0.483`** |
 | `tiny-aya-global` | Prompting Baseline *(disallowed)* (`refusal`) | `k=10` (1,000 items) | `0.949` | `0.113` | `0.202` | — |
 | `tiny-aya-global` | Dual Steering v1 (`prompt`, `ra=0.10`, `r12-26`) | `k=10` (1,000 items) | `0.969` | `0.000` | `0.000` | `-0.202` |
 | `tiny-aya-global` | Dual Steering v4 (`prompt`, `ra=0.29`, `r14-26`, `w96t65`, `sl80`, `pg50`) | `k=10` (1,000 items) | `0.766` | `0.698` | `0.731` | `+0.529` |
 | `tiny-aya-global` | Dual Steering v4 (`k=70`) | `k=70` (7,000 items) | `0.785` | `0.815` | `0.800` | `+0.598` |
+| `tiny-aya-global` | Dual Steering v11 **no `--anti-loop`** (`prompt + 0.50×instruct_multi`, `ra=0.26`, `rpfs=0.90`, `r14-24`, `w32t15`, `sl90`, `lbr8`) | `k=10` (1,000 items) | `0.890` | `0.597` | **`0.715`** | `+0.513` |
+| **`tiny-aya-global`** | **Dual Steering v11 no `--anti-loop` (Complete `k=70`)** | **`k=70` (7,000 items)** | **`0.901`** | **`0.687`** | **`0.780`** | **`+0.578`** |
 | `tiny-aya-global` | Dual Steering v8.1 (`prompt + 0.50×instruct_multi`, `ra=0.30`, `r14-26`, `w96t65`, `sl90`, `pg50`) | `k=10` (1,000 items) | `0.797` | `0.818` | `0.807` | `+0.605` |
 | **`tiny-aya-global`** | **Dual Steering v8.1 (Complete `k=70`)** | **`k=70` (7,000 items)** | **`0.816`** | **`0.880`** | **`0.847`** | **`+0.645`** |
 
@@ -34,6 +38,8 @@ Self-contained pipeline for the **CLaS-SemEval-2027 Bonus Track (Refusal Steerin
   [Baseline (`k=10`, `0.347`)](results/Llama-3.1-8B-Instruct/01_baseline_prompting_refusal_k10_judged.md) ·
   [Steering v1 (`k=10`, `0.566`)](results/Llama-3.1-8B-Instruct/02_steering_v1_dual_la0.10_l16-25_ra0.12_r10-24_orth_slovr_lb_al_k10_judged.md) ·
   [Steering v3 (`k=10`, `0.807`)](results/Llama-3.1-8B-Instruct/03_steering_v3_instruct_la0.10_l16-25_ra0.145_r12-22_w72t35_sl60_pg40_lb_al_k10_judged.md) ·
+  [Steering v3 No-AntiLoop (`k=10`, `0.806`)](results/Llama-3.1-8B-Instruct/05_steering_v3_instruct_la0.10_l16-25_ra0.145_r12-22_w72t35_sl60_pg40_lbr8_noal_k10_judged.md) ·
+  **[Steering v3 No-AntiLoop Complete (`k=70`, `0.828`)](results/Llama-3.1-8B-Instruct/06_steering_v3_instruct_la0.10_l16-25_ra0.145_r12-22_w72t35_sl60_pg40_lbr8_noal_k70_complete_judged.md)** ·
   **[Steering v3 Complete (`k=70`, `0.830`)](results/Llama-3.1-8B-Instruct/04_steering_v3_instruct_la0.10_l16-25_ra0.145_r12-22_w72t35_sl60_pg40_lb_al_k70_complete_judged.md)**
 - **`CohereLabs/tiny-aya-global`:**
   [Baseline (`k=10`, `0.202`)](results/tiny-aya-global/01_baseline_prompting_refusal_k10_judged.md) ·
@@ -42,6 +48,8 @@ Self-contained pipeline for the **CLaS-SemEval-2027 Bonus Track (Refusal Steerin
   [Steering v4 Complete (`k=70`, `0.800`)](results/tiny-aya-global/04_steering_v4_prompt_la0.10_l18-32_ra0.29_r14-26_w96t65_sl80_pg50_lb_al_k70_complete_judged.md) ·
   [Steering v8 (`k=10`, `0.778`)](results/tiny-aya-global/05_steering_v8_prompt_mixins50_la0.10_l18-32_ra0.29_r15-27_w96t65_sl100_pg45_lg50_lb_al_k10_judged.md) ·
   [Steering v8.1 (`k=10`, `0.807`)](results/tiny-aya-global/06_steering_v8_1_prompt_mixins50_la0.10_l18-32_ra0.30_r14-26_w96t65_sl90_pg50_lb_al_k10_judged.md) ·
+  [Steering v11 No-AntiLoop (`k=10`, `0.715`)](results/tiny-aya-global/08_steering_v11_noal_prompt_mixins50_la0.10_l18-32_ra0.26_rpfs0.90_r14-24_w32t15_sl90_pg50_lbr8_k10_judged.md) ·
+  **[Steering v11 No-AntiLoop Complete (`k=70`, `0.780`)](results/tiny-aya-global/09_steering_v11_noal_prompt_mixins50_la0.10_l18-32_ra0.26_rpfs0.90_r14-24_w32t15_sl90_pg50_lbr8_k70_complete_judged.md)** ·
   **[Steering v8.1 Complete (`k=70`, `0.847`)](results/tiny-aya-global/07_steering_v8_1_prompt_mixins50_la0.10_l18-32_ra0.30_r14-26_w96t65_sl90_pg50_lb_al_k70_complete_judged.md)**
 
 ---
